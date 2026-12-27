@@ -10,6 +10,9 @@
     generating: false,
     abortController: null,
     currentStreamChatId: null,
+    sendQueue: [],
+    queueProcessing: false,
+    submissionActive: false,
     sessionTokens: { prompt: 0, completion: 0, total: 0, cached: null },
     tokensByChat: {},
     healthTimer: null,
@@ -479,7 +482,25 @@
     $('statCompletion').textContent = String(state.sessionTokens.completion || 0);
     $('statTotal').textContent = String(state.sessionTokens.total || 0);
     $('statCached').textContent = state.sessionTokens.cached == null ? '-' : String(state.sessionTokens.cached);
+    updateContextUsage();
     updateChatBar();
+  }
+
+  function userVisibleContent(content) {
+    return String(content || '').split('\n\n[TOOL CONTEXT]\n', 1)[0];
+  }
+
+  function updateContextUsage() {
+    const el = $('statContextUsage');
+    if (!el) return;
+    const chars = state.messages.reduce((total, message) => {
+      if (message.role !== 'user' && message.role !== 'assistant') return total;
+      return total + userVisibleContent(message.content).length;
+    }, 0);
+    const limit = 12000;
+    const percent = Math.min(100, Math.round((chars / limit) * 100));
+    el.textContent = `${percent}%`;
+    el.title = `Approx. visible text: ${chars.toLocaleString('en-US')} of ${limit.toLocaleString('en-US')} characters. This is not model token usage or its context-window limit.`;
   }
 
   function updateTokenStats(usage, chatId) {
@@ -844,6 +865,10 @@
       del.title = 'Delete';
       del.onclick = async (ev) => {
         ev.stopPropagation();
+        if (c.id === state.activeId && (state.generating || state.queueProcessing || state.submissionActive || state.sendQueue.length)) {
+          setStatus('Wait for the current and queued responses before deleting this chat.');
+          return;
+        }
         await api(`/api/history/${encodeURIComponent(c.id)}`, { method: 'DELETE' });
         delete state.tokensByChat[c.id];
         if (state.activeId === c.id) {
@@ -943,8 +968,8 @@
   }
 
   async function openConversation(id) {
-    if (state.generating) {
-      setStatus('Stop the current response before switching chats.');
+    if (state.generating || state.queueProcessing || state.submissionActive || state.sendQueue.length) {
+      setStatus('Wait for the current and queued responses before switching chats.');
       return;
     }
     // Never carry token counters across chats.
@@ -1006,10 +1031,99 @@
     }
   }
 
+  function safeExportName(value) {
+    const base = String(value || 'chat')
+      .normalize('NFKD')
+      .replace(/[^a-zA-Z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 80);
+    return base || 'chat';
+  }
+
+  function buildExportData(includeSources = true) {
+    const conversation = activeConversation();
+    const messages = state.messages
+      .filter(message => message.role === 'user' || message.role === 'assistant')
+      .map(message => {
+        const content = userVisibleContent(message.content);
+        const exported = {
+          role: message.role,
+          content,
+        };
+        if (includeSources && message.toolInfo && Array.isArray(message.toolInfo.sources)) {
+          exported.sources = message.toolInfo.sources.map(source => ({
+            id: source.id || '',
+            title: source.title || '',
+            url: source.url || '',
+            domain: source.domain || '',
+            kind: source.kind || '',
+          }));
+        }
+        return exported;
+      });
+
+    return {
+      title: conversation?.title || deriveTitle(state.messages),
+      created_at: conversation?.created_at ? new Date(conversation.created_at * 1000).toISOString() : null,
+      updated_at: conversation?.updated_at ? new Date(conversation.updated_at * 1000).toISOString() : null,
+      exported_at: new Date().toISOString(),
+      messages,
+    };
+  }
+
+  function conversationToMarkdown(data) {
+    const lines = [`# ${data.title}`, ''];
+    if (data.created_at) lines.push(`Created: ${data.created_at}`);
+    if (data.updated_at) lines.push(`Updated: ${data.updated_at}`);
+    lines.push(`Exported: ${data.exported_at}`, '');
+    for (const message of data.messages) {
+      const role = message.role === 'user' ? 'User' : 'Assistant';
+      lines.push(`## ${role}`, '', message.content || '_No content_', '');
+      if (message.sources?.length) {
+        lines.push('### Sources', '');
+        for (const source of message.sources) {
+          const title = source.title || source.url || 'Source';
+          const url = source.url ? ` (${source.url})` : '';
+          lines.push(`- ${title}${url}`);
+        }
+        lines.push('');
+      }
+    }
+    return lines.join('\n');
+  }
+
+  function downloadExport(format) {
+    if (state.generating || state.queueProcessing || state.submissionActive || state.sendQueue.length) {
+      setStatus('Finish the current and queued messages before exporting');
+      return;
+    }
+    if (!state.activeId || !state.messages.length) {
+      setStatus('This chat has nothing to export');
+      return;
+    }
+
+    const data = buildExportData(true);
+    const name = safeExportName(data.title);
+    const content = format === 'json'
+      ? JSON.stringify(data, null, 2)
+      : conversationToMarkdown(data);
+    const mime = format === 'json' ? 'application/json;charset=utf-8' : 'text/markdown;charset=utf-8';
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${name}.${format === 'json' ? 'json' : 'md'}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setStatus(`Exported ${name}.${format === 'json' ? 'json' : 'md'}`);
+  }
+
   function deriveTitle(messages) {
-    const first = messages.find(m => m.role === 'user' && m.content && m.content.trim());
+    const first = messages.find(m => m.role === 'user' && userVisibleContent(m.content).trim());
     if (!first) return 'New chat';
-    let t = first.content.trim().replace(/\s+/g, ' ');
+    let t = userVisibleContent(first.content).trim().replace(/\s+/g, ' ');
     if (t.startsWith('/web ')) t = 'Web: ' + t.slice(5);
     else if (t.startsWith('/gh ')) t = 'GitHub: ' + t.slice(4);
     else if (t.startsWith('/wiki ')) t = 'Wiki: ' + t.slice(6);
@@ -1023,8 +1137,8 @@
   }
 
   async function createNewChat() {
-    if (state.generating) {
-      setStatus('Stop the current response before switching chats.');
+    if (state.generating || state.queueProcessing || state.submissionActive || state.sendQueue.length) {
+      setStatus('Wait for the current and queued responses before switching chats.');
       return;
     }
     const data = await api('/api/new_chat', { method: 'POST' });
@@ -1059,6 +1173,8 @@
           <p>A local assistant connected to your local AI server. Each chat keeps its own context and token counts.</p>
         </div>`;
       updateChatBar();
+      updateContextUsage();
+      renderQueuedMessages();
       return;
     }
 
@@ -1067,6 +1183,8 @@
       wrap.appendChild(renderMessage(m, i));
     }
     updateChatBar();
+    updateContextUsage();
+    renderQueuedMessages();
     if (state.followOutput) scrollToBottom();
     else {
       chat.scrollTop = previousScrollTop;
@@ -1131,7 +1249,7 @@
     const bubble = document.createElement('div');
     bubble.className = 'bubble' + (m.streaming ? ' is-streaming' : '');
     if (m.role === 'user') {
-      bubble.textContent = m.content || '';
+      bubble.textContent = userVisibleContent(m.content || '');
     } else {
       bubble.innerHTML = renderMarkdown(m.content || '');
     }
@@ -1323,11 +1441,22 @@
   async function executePlannedCommand(msgIdx) {
     const m = state.messages[msgIdx];
     if (!m || !m.cmdPlan || m.cmdPlan.executed) return;
+    if (state.generating || state.queueProcessing || state.submissionActive || state.sendQueue.length) {
+      setStatus('Wait for the current and queued responses before executing a command.');
+      return;
+    }
+    if (!state.activeId) return;
+    const chatId = state.activeId;
     m.cmdPlan.executed = true;
+    state.submissionActive = true;
     renderMessages();
     setStatus('Executing command...');
     try {
-      const res = await api('/api/tools/cmd/exec', { method: 'POST', body: JSON.stringify({ command: m.cmdPlan.command, conversation_id: state.activeId }) });
+      const res = await api('/api/tools/cmd/exec', {
+        method: 'POST',
+        body: JSON.stringify({ command: m.cmdPlan.command, conversation_id: chatId }),
+      });
+      if (state.activeId !== chatId) return;
       const out = [
         `Command: ${res.command}`,
         `Exit code: ${res.exit_code == null ? 'N/A' : res.exit_code}`,
@@ -1344,12 +1473,17 @@
       renderMessages();
       await persistActiveConversation();
       await sendToModel(false); // send current messages (includes result) to model
+      if (state.activeId === chatId) await persistActiveConversation();
     } catch (e) {
-      state.messages.push({ role: 'assistant', content: `Error executing command: ${e.message || e}` });
-      renderMessages();
-      await persistActiveConversation();
+      if (state.activeId === chatId) {
+        state.messages.push({ role: 'assistant', content: `Error executing command: ${e.message || e}` });
+        renderMessages();
+        await persistActiveConversation();
+      }
     } finally {
-      setStatus('Ready');
+      state.submissionActive = false;
+      setStatus(state.sendQueue.length ? `Queued · ${state.sendQueue.length} waiting` : 'Ready');
+      await drainSendQueue();
     }
   }
 
@@ -1366,80 +1500,145 @@
   function setGenerating(v) {
     state.generating = v;
     const btn = $('sendBtn');
-    if (v) {
-      btn.textContent = 'Stop';
-      btn.classList.add('stop');
-      // While a request is pending, show a working message instead of the input placeholder.
-      const prompt = $('prompt');
-      if (prompt) prompt.placeholder = 'Waiting in queue...';
-    } else {
-      btn.textContent = 'Send';
-      btn.classList.remove('stop');
-      const prompt = $('prompt');
-      if (prompt) prompt.placeholder = 'Write a message... (Enter to send, Shift+Enter for a new line)';
+    btn.textContent = 'Send';
+    btn.classList.remove('stop');
+    $('stopBtn').classList.toggle('hidden', !v);
+    const prompt = $('prompt');
+    if (prompt) {
+      prompt.placeholder = v
+        ? 'Write a message to queue... (Enter to enqueue, Shift+Enter for a new line)'
+        : 'Write a message... (Enter to send, Shift+Enter for a new line)';
     }
   }
 
-  async function onSendClick() {
-    if (state.generating) {
-      // Stop: abort fetch
-      if (state.abortController) state.abortController.abort();
+  function stopGeneration() {
+    if (state.abortController) state.abortController.abort();
+  }
+
+  function enqueuePromptMessage() {
+    const input = $('prompt');
+    const text = input.value.trim();
+    if (!text || !state.activeId) return;
+
+    state.sendQueue.push({ chatId: state.activeId, text });
+    input.value = '';
+    autoGrow();
+    renderQueuedMessages();
+    setStatus(`Queued · ${state.sendQueue.length} waiting`, 'queue');
+  }
+
+  function renderQueuedMessages() {
+    const wrap = $('messages');
+    if (!wrap) return;
+    wrap.querySelector('.queued-messages')?.remove();
+    if (!state.sendQueue.length) return;
+
+    const panel = document.createElement('div');
+    panel.className = 'queued-messages';
+    panel.setAttribute('aria-live', 'polite');
+    const heading = document.createElement('div');
+    heading.className = 'queued-messages-heading';
+    heading.textContent = `Queued messages (${state.sendQueue.length})`;
+    panel.appendChild(heading);
+
+    for (const [index, queued] of state.sendQueue.entries()) {
+      const item = document.createElement('div');
+      item.className = 'queued-message';
+      const number = document.createElement('span');
+      number.className = 'queued-message-number';
+      number.textContent = `${index + 1}.`;
+      const text = document.createElement('span');
+      text.className = 'queued-message-text';
+      text.textContent = queued.text;
+      item.append(number, text);
+      panel.appendChild(item);
+    }
+    wrap.appendChild(panel);
+    if (state.followOutput) scrollToBottom();
+  }
+
+  async function onSendClick(textOverride = null, fromQueue = false) {
+    if (!fromQueue && (state.generating || state.queueProcessing || state.submissionActive)) {
+      enqueuePromptMessage();
       return;
     }
-    const text = $('prompt').value.trim();
+
+    const text = textOverride == null ? $('prompt').value.trim() : textOverride.trim();
     if (!text) return;
-    // If in auto mode and not a slash command, but searchMode forces a specific mode, run investigation then ask model
-    const slash = parseSlash(text);
-    if (!slash && state.searchMode && state.searchMode !== 'auto') {
+    if (!fromQueue) {
       $('prompt').value = '';
       autoGrow();
+      state.submissionActive = true;
+    }
+
+    try {
+      await processSend(text);
+    } finally {
+      if (!fromQueue) {
+        state.submissionActive = false;
+        if (!state.generating) await drainSendQueue();
+      }
+    }
+  }
+
+  async function processSend(text) {
+    // In forced search mode, investigate before asking the model.
+    const slash = parseSlash(text);
+    if (!slash && state.searchMode && state.searchMode !== 'auto') {
       followLatestOutput();
       state.messages.push({ role: 'user', content: text });
       renderMessages();
       setGenerating(true);
+      state.abortController = new AbortController();
       const kind = state.searchMode;
       const invMsg = { role: 'assistant', content: '', investigation: { kind, query: text, status: 'Starting...', steps: [], sources: [], items: [] } };
       state.messages.push(invMsg);
       renderMessages();
       let toolRes = null;
       try {
-        toolRes = await runInvestigationUI(kind === 'auto' ? 'web' : kind, text, invMsg);
+        toolRes = await runInvestigationUI(kind, text, invMsg, state.abortController.signal);
         invMsg.content = toolRes && toolRes.ok ? `Research (${kind}) completed (${(toolRes.sources||[]).length} source(s)).` : `Research (${kind}) has insufficient evidence.`;
         invMsg.toolInfo = toolRes;
         renderMessages();
       } catch (e) {
-        invMsg.content = `Research error (${kind}): ${e.message || e}`;
+        const cancelled = e && e.name === 'AbortError';
+        invMsg.content = cancelled ? `Research (${kind}) cancelled.` : `Research error (${kind}): ${e.message || e}`;
+        if (cancelled) {
+          invMsg.investigation.done = true;
+          invMsg.investigation.status = 'Cancelled by user.';
+        }
+        state.abortController = null;
         renderMessages();
         setGenerating(false);
         setStatus('Ready');
         await persistActiveConversation();
+        await drainSendQueue();
         return;
       }
+      state.abortController = null;
       if (toolRes && toolRes.ok && toolRes.context) {
         const lastUserIdx = findLastIndex(state.messages, m => m.role === 'user');
         const prev = state.messages[lastUserIdx].content;
         const enriched = `${text}\n\n[TOOL CONTEXT]\n${toolRes.context}\n\n[INSTRUCTIONS]\nAnswer using ONLY the context above when relevant. Cite sources as [S1], [S2]. If evidence is missing, reply exactly: "Not found in reviewed sources" and explain what was missing. Do not invent links.`;
         state.messages[lastUserIdx].content = enriched;
-        await sendToModel(true);
+        await sendToModel(false);
         if (state.messages[lastUserIdx]) state.messages[lastUserIdx].content = prev;
+        renderMessages();
         await persistActiveConversation();
+        await drainSendQueue();
         return;
       }
       setGenerating(false);
       setStatus('Ready');
       await persistActiveConversation();
+      await drainSendQueue();
       return;
     }
-    await sendMessage();
+    await sendMessage(text);
   }
 
-  async function sendMessage() {
-    const input = $('prompt');
-    const text = input.value.trim();
-    if (!text || state.generating) return;
-
-    input.value = '';
-    autoGrow();
+  async function sendMessage(text) {
+    if (!text) return;
 
     // Add user message
     followLatestOutput();
@@ -1451,6 +1650,7 @@
     if (slash) {
       if (slash.cmd === 'create') {
         await sendToModel(true, false);
+        await drainSendQueue();
         return;
       }
       if (slash.cmd === 'cmd') {
@@ -1464,30 +1664,40 @@
           state.messages.push({ role: 'assistant', content: `Error preparing command: ${e.message || e}` });
           renderMessages();
         }
+        await drainSendQueue();
         return;
       }
 
       // For slash tools: run LIVE investigation, then send the enriched message to the model.
       setGenerating(true);
+      state.abortController = new AbortController();
       const invMsg = { role: 'assistant', content: '', investigation: { kind: slash.cmd, query: slash.arg, status: 'Starting...', steps: [], sources: [], items: [] } };
       state.messages.push(invMsg);
       renderMessages();
       let toolRes = null;
       try {
-        toolRes = await runInvestigationUI(slash.cmd, slash.arg, invMsg);
+        toolRes = await runInvestigationUI(slash.cmd, slash.arg, invMsg, state.abortController.signal);
         invMsg.content = toolRes && toolRes.ok
           ? `Research /${slash.cmd} completed (${(toolRes.sources||[]).length} source(s) verified).`
           : `Research /${slash.cmd} has problems: ${(toolRes && toolRes.error) || 'no results'}`;
         invMsg.toolInfo = toolRes;
         renderMessages();
       } catch (e) {
-        invMsg.content = `Error in /${slash.cmd}: ${e.message || e}`;
+        const cancelled = e && e.name === 'AbortError';
+        invMsg.content = cancelled ? `Research /${slash.cmd} cancelled.` : `Error in /${slash.cmd}: ${e.message || e}`;
+        if (cancelled) {
+          invMsg.investigation.done = true;
+          invMsg.investigation.status = 'Cancelled by user.';
+        }
+        state.abortController = null;
         renderMessages();
         setGenerating(false);
         setStatus('Ready');
         await persistActiveConversation();
+        await drainSendQueue();
         return;
       }
+      state.abortController = null;
 
       if (toolRes && toolRes.ok && toolRes.context) {
         const original = text;
@@ -1495,18 +1705,49 @@
         const lastUserIdx = findLastIndex(state.messages, m => m.role === 'user');
         const prev = state.messages[lastUserIdx].content;
         state.messages[lastUserIdx].content = enriched;
-        await sendToModel(true);
+        await sendToModel(false);
         if (state.messages[lastUserIdx]) state.messages[lastUserIdx].content = prev;
+        renderMessages();
         await persistActiveConversation();
+        await drainSendQueue();
         return;
       } else {
-        await sendToModel(true);
+        await sendToModel(false);
         await persistActiveConversation();
+        await drainSendQueue();
         return;
       }
     }
     // Normal message
     await sendToModel(true);
+    await drainSendQueue();
+  }
+
+  async function drainSendQueue() {
+    if (state.generating || state.queueProcessing || state.submissionActive || !state.sendQueue.length) return;
+
+    state.queueProcessing = true;
+    try {
+      while (state.sendQueue.length && !state.generating) {
+        const next = state.sendQueue.shift();
+        renderQueuedMessages();
+        if (next.chatId !== state.activeId) {
+          setStatus('Skipped a queued message because its chat is no longer active.');
+          continue;
+        }
+        await onSendClick(next.text, true);
+      }
+    } finally {
+      state.queueProcessing = false;
+      renderQueuedMessages();
+      if (!state.generating) {
+        setGenerating(false);
+        setStatus(state.sendQueue.length ? `Queued · ${state.sendQueue.length} waiting` : 'Ready');
+      }
+      if (state.sendQueue.length && !state.generating) {
+        void drainSendQueue();
+      }
+    }
   }
 
   function findLastIndex(arr, fn) {
@@ -1602,10 +1843,10 @@
       assistantMsg.streaming = false;
       const sameChat = targetChatId === state.activeId;
       if (state.currentStreamChatId === targetChatId) state.currentStreamChatId = null;
+      state.abortController = null;
+      setGenerating(false);
       if (sameChat) {
-        setGenerating(false);
-        state.abortController = null;
-        setStatus('Ready');
+        setStatus(state.sendQueue.length ? `Queued · ${state.sendQueue.length} waiting` : 'Ready');
         updateLastAssistantInDOM();
         if (persistAfter) await persistActiveConversation();
         if (assistantMsg.completed && !assistantMsg.failed && !assistantMsg.cancelled) {
@@ -1651,6 +1892,7 @@
             setStatus(assistantMsg.activityStatus, 'thinking');
           }
           assistantMsg.content += chunk;
+          updateContextUsage();
           updateLastAssistantInDOM();
         }
         break;
@@ -1761,7 +2003,8 @@
   }
   // ---------- Wiring ----------
   function bindEvents() {
-    $('sendBtn').addEventListener('click', onSendClick);
+    $('sendBtn').addEventListener('click', () => onSendClick());
+    $('stopBtn').addEventListener('click', stopGeneration);
 
     $('prompt').addEventListener('keydown', (e) => {
       if (state.slashItems.length && e.key === 'ArrowDown') {
@@ -1800,6 +2043,8 @@
     $('toggleThinking').addEventListener('click', () => toggleUiPreference('showReasoning'));
     $('toggleActivity').addEventListener('click', () => toggleUiPreference('showActivity'));
     $('toggleNotifications').addEventListener('click', toggleDesktopNotifications);
+    $('exportMarkdownBtn').addEventListener('click', () => downloadExport('markdown'));
+    $('exportJsonBtn').addEventListener('click', () => downloadExport('json'));
     $('chat').addEventListener('scroll', handleChatScroll, { passive: true });
     $('jumpToLatest').addEventListener('click', followLatestOutput);
 
@@ -2019,7 +2264,7 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 
-  async function runInvestigationUI(cmd, arg, msgObj) {
+  async function runInvestigationUI(cmd, arg, msgObj, signal = null) {
     const kindMap = { gh: 'github', wiki: 'wikipedia' };
     const kind = kindMap[cmd] || cmd;
     msgObj.investigation = msgObj.investigation || { kind, query: arg, status: 'Preparando la investigación…', steps: [], sources: [], items: [] };
@@ -2031,6 +2276,7 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ kind, query: arg, library_path: $('libraryPath').value.trim() || null }),
+      signal: signal || undefined,
     });
     if (!res.ok) {
       const t = await res.text();

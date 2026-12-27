@@ -321,6 +321,20 @@ button { cursor: pointer; }
   gap: 18px;
   padding-bottom: 10px;
 }
+.queued-messages {
+  align-self: flex-end;
+  width: min(100%, 680px);
+  border: 1px dashed #53677f;
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: rgba(38, 53, 71, 0.42);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.queued-messages-heading { margin-bottom: 8px; color: #c7d7ec; font-weight: 600; }
+.queued-message { display: flex; gap: 8px; padding: 4px 0; min-width: 0; }
+.queued-message-number { flex: none; color: #93b4df; }
+.queued-message-text { overflow-wrap: anywhere; white-space: pre-wrap; color: var(--text); }
 .empty-state {
   margin: 8vh auto 0;
   text-align: center;
