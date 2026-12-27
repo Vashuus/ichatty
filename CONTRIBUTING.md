@@ -91,6 +91,9 @@ Run `cargo run` and verify the basics in a browser:
 - [ ] **Health** shows local AI status (or a clear offline/error state when the server is unreachable).
 - [ ] **Config**: change local AI API URL / library path / assistant / search mode, refresh, confirm it persists.
 - [ ] **Chat**: send a normal message; response streams via SSE; no UI freeze.
+- [ ] **Queue**: during a response, send two messages; confirm the active answer continues and queued messages receive separate answers in FIFO order. Stop the active answer and confirm the queue continues.
+- [ ] **Export**: export a conversation as Markdown and JSON; confirm visible messages and sources are present while reasoning and tool context are excluded.
+- [ ] **Context estimate**: confirm the visible-character percentage updates as messages stream and is labeled approximate, not as model token/context-window usage.
 - [ ] **Slash tools**: try `/web <query>`, `/gh <query>`, `/wiki <query>`, `/arxiv <query>`, `/docs <query>`, `/url <https://...>`, `/arbol <query>`, `/multi <query>`.
 - [ ] Evidence appears as sources and the answer cites `[S#]` when context is provided.
 - [ ] **Forced search mode** (non-auto) runs investigation then answers.

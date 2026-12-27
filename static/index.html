@@ -31,6 +31,7 @@
         <div class="stat-row"><span>Completion tokens</span><strong id="statCompletion">0</strong></div>
         <div class="stat-row"><span>Total tokens</span><strong id="statTotal">0</strong></div>
         <div class="stat-row"><span>Cached context</span><strong id="statCached">-</strong></div>
+        <div class="stat-row"><span>Visible text approx. (12k chars ref.)</span><strong id="statContextUsage">0%</strong></div>
         <div class="hint">Counts track this chat only and reset when you switch chats.</div>
       </div>
 
@@ -54,6 +55,8 @@
             <span class="avatar avatar-sm" id="activeProfileAvatar">◆</span>
             <span id="activeProfileName">Assistant</span>
           </button>
+          <button class="btn btn-ghost" id="exportMarkdownBtn" title="Export this chat as Markdown">Markdown</button>
+          <button class="btn btn-ghost" id="exportJsonBtn" title="Export this chat as JSON">JSON</button>
           <button class="btn btn-ghost" id="openConfigBtn">Config</button>
           <button class="btn btn-ghost" id="btnLogs" title="View API and prompt logs">Logs</button>
           <button class="btn btn-ghost" id="toggleNotifications" aria-pressed="false" title="Enable desktop notifications when replies finish">Notify</button>
@@ -89,6 +92,7 @@
         <div class="composer">
           <textarea id="prompt" class="prompt" rows="1" placeholder="Write a message... (Enter to send, Shift+Enter for a new line)" aria-label="Message" aria-controls="slashMenu" aria-expanded="false" aria-autocomplete="list"></textarea>
           <button class="btn btn-send" id="sendBtn">Send</button>
+          <button class="btn btn-send stop hidden" id="stopBtn" type="button" aria-label="Stop current response">Stop</button>
         </div>
         <div class="slash-menu hidden" id="slashMenu" role="listbox" aria-label="Chat tools"></div>
         <div class="tool-row composer-controls">
