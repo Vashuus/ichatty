@@ -1825,10 +1825,9 @@ async fn maybe_run_slash_tool(
         ("arxiv", q)
     } else if let Some(q) = trimmed.strip_prefix("/docs ") {
         ("docs", q)
-    } else if let Some(q) = trimmed.strip_prefix("/multi ") {
-        ("multi", q)
     } else {
-        return None;
+        let q = trimmed.strip_prefix("/multi ")?;
+        ("multi", q)
     };
     let q = q.trim();
     if q.is_empty() {

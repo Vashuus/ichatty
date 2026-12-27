@@ -103,6 +103,24 @@ Run `cargo run` and verify the basics in a browser:
 
 If you don't have a local AI server available, at least verify the UI loads, config/history persists, local `/arbol` works on a test folder, and tool endpoints return sensible errors.
 
+## Flujo de trabajo (definido)
+
+1. **Escribir código**
+2. **Abrir PR**
+3. **Ya en el PR:**
+   1. Revisar el código
+   2. Escaneo de seguridad
+   3. Escaneo de privacidad
+   4. **Si pasa:** aprobar. **Si no pasa:** reparar el código escrito y volver a revisar.
+
+Automatización en GitHub Actions: `.github/workflows/pr-checks.yml` ejecuta en cada PR:
+
+- **Revisar el código:** `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test --all-targets`.
+- **Escaneo de seguridad:** `cargo audit` (RustSec) sobre dependencias.
+- **Escaneo de privacidad:** `bash scripts/privacy-scan.sh` (bloquea archivos sensibles trackeados, secretos/llaves y rutas personales absolutas en código/config).
+
+El PR solo se aprueba/mergea cuando el gate pasa en verde. Si falla, se repara el código y se vuelve a correr.
+
 ## Pull request guidelines
 
 - Keep PRs **small and focused** (one fix/feature at a time).
