@@ -49,7 +49,7 @@ pub fn evidence_rules() -> &'static str {
 pub fn build_context(header: &str, sources: &[EvidenceSource], extra: &str) -> String {
     let mut ctx = String::new();
     ctx.push_str(header);
-    ctx.push_str("\n");
+    ctx.push('\n');
     ctx.push_str(evidence_rules());
     if !extra.trim().is_empty() {
         ctx.push_str("\nNOTE:\n");
@@ -129,7 +129,17 @@ pub fn pick_relevant_extract(content: &str, query: &str, max_chars: usize) -> St
     }
     // if nothing matched, return head
     if best_score <= 0 {
-        return trim_to_chars(&compact_text(&lines.iter().take(60).cloned().collect::<Vec<_>>().join("\n")), max_chars);
+        return trim_to_chars(
+            &compact_text(
+                &lines
+                    .iter()
+                    .take(60)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            max_chars,
+        );
     }
 
     let start = best_idx.saturating_sub(6);
@@ -146,7 +156,15 @@ pub fn pick_relevant_extract(content: &str, query: &str, max_chars: usize) -> St
 pub async fn tool_web(client: &reqwest::Client, query: &str) -> ToolResponse {
     let q = query.trim();
     if q.is_empty() {
-        return ToolResponse { ok: false, tool: "web".into(), query: q.into(), context: String::new(), items: vec![], sources: vec![], error: Some("Empty query".into()) };
+        return ToolResponse {
+            ok: false,
+            tool: "web".into(),
+            query: q.into(),
+            context: String::new(),
+            items: vec![],
+            sources: vec![],
+            error: Some("Empty query".into()),
+        };
     }
     let search_res = match search_duckduckgo(client, q, 6).await {
         Ok(items) if !items.is_empty() => Ok(items),
@@ -164,10 +182,18 @@ pub async fn tool_web(client: &reqwest::Client, query: &str) -> ToolResponse {
             let mut selected: Vec<WebResult> = Vec::new();
             for it in items.iter() {
                 let norm = normalize_result_url(&it.url);
-                if norm.is_empty() || seen.contains(&norm) { continue; }
+                if norm.is_empty() || seen.contains(&norm) {
+                    continue;
+                }
                 seen.insert(norm.clone());
-                selected.push(WebResult { title: it.title.clone(), url: norm.clone(), snippet: it.snippet.clone() });
-                if selected.len() >= 4 { break; }
+                selected.push(WebResult {
+                    title: it.title.clone(),
+                    url: norm.clone(),
+                    snippet: it.snippet.clone(),
+                });
+                if selected.len() >= 4 {
+                    break;
+                }
             }
 
             // Phase 2: fetch top 2-3 pages for real evidence
@@ -179,7 +205,11 @@ pub async fn tool_web(client: &reqwest::Client, query: &str) -> ToolResponse {
                         let extract = pick_relevant_extract(&text, q, 1800);
                         sources.push(EvidenceSource {
                             id,
-                            title: if title.is_empty() { item.title.clone() } else { title },
+                            title: if title.is_empty() {
+                                item.title.clone()
+                            } else {
+                                title
+                            },
                             url: item.url.clone(),
                             domain: domain_of(&item.url),
                             snippet: item.snippet.clone(),
@@ -216,7 +246,15 @@ pub async fn tool_web(client: &reqwest::Client, query: &str) -> ToolResponse {
             }
 
             let header = format!("WEB RESEARCH (DuckDuckGo + source reading) for: {}", q);
-            let extra = if sources.is_empty() { "No useful results found.".to_string() } else { format!("Reviewed {} result(s) and read {} source(s) in depth.", selected.len(), fetch_n) };
+            let extra = if sources.is_empty() {
+                "No useful results found.".to_string()
+            } else {
+                format!(
+                    "Reviewed {} result(s) and read {} source(s) in depth.",
+                    selected.len(),
+                    fetch_n
+                )
+            };
             let context = build_context(&header, &sources, &extra);
             ToolResponse {
                 ok: true,
@@ -240,8 +278,15 @@ pub async fn tool_web(client: &reqwest::Client, query: &str) -> ToolResponse {
     }
 }
 
-pub async fn search_duckduckgo(client: &reqwest::Client, query: &str, limit: usize) -> Result<Vec<WebResult>> {
-    let url = format!("https://html.duckduckgo.com/html/?q={}", urlencoding::encode(query));
+pub async fn search_duckduckgo(
+    client: &reqwest::Client,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<WebResult>> {
+    let url = format!(
+        "https://html.duckduckgo.com/html/?q={}",
+        urlencoding::encode(query)
+    );
     let resp = client
         .get(&url)
         .header("Accept", "text/html,application/xhtml+xml")
@@ -252,15 +297,20 @@ pub async fn search_duckduckgo(client: &reqwest::Client, query: &str, limit: usi
         .context("Could not query DuckDuckGo")?
         .error_for_status()
         .context("DuckDuckGo returned HTTP error")?;
-    let body = resp.text().await.context("Could not read DuckDuckGo response")?;
+    let body = resp
+        .text()
+        .await
+        .context("Could not read DuckDuckGo response")?;
     parse_ddg_results(&body, limit)
 }
 
 fn parse_ddg_results(html: &str, limit: usize) -> Result<Vec<WebResult>> {
     let doc = Html::parse_document(html);
     let result_sel = Selector::parse(".result").map_err(|_| anyhow!("invalid .result selector"))?;
-    let title_sel = Selector::parse(".result__a, a.result__a").map_err(|_| anyhow!("invalid title selector"))?;
-    let snippet_sel = Selector::parse(".result__snippet").map_err(|_| anyhow!("invalid snippet selector"))?;
+    let title_sel = Selector::parse(".result__a, a.result__a")
+        .map_err(|_| anyhow!("invalid title selector"))?;
+    let snippet_sel =
+        Selector::parse(".result__snippet").map_err(|_| anyhow!("invalid snippet selector"))?;
 
     let mut out = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -285,7 +335,11 @@ fn parse_ddg_results(html: &str, limit: usize) -> Result<Vec<WebResult>> {
             .next()
             .map(|el| clean_text(&el.text().collect::<Vec<_>>().join(" ")))
             .unwrap_or_default();
-        out.push(WebResult { title, url, snippet });
+        out.push(WebResult {
+            title,
+            url,
+            snippet,
+        });
         if out.len() >= limit {
             break;
         }
@@ -315,11 +369,15 @@ fn normalize_ddg_url(href: &str) -> String {
 
 pub fn normalize_result_url(url: &str) -> String {
     let u = url.trim();
-    if u.is_empty() { return String::new(); }
+    if u.is_empty() {
+        return String::new();
+    }
     if let Ok(parsed) = url::Url::parse(u) {
         // drop obvious tracking params for dedupe but keep meaningful query
         let host = parsed.host_str().unwrap_or("").to_string();
-        if host.is_empty() { return u.to_string(); }
+        if host.is_empty() {
+            return u.to_string();
+        }
         let mut clean = parsed.clone();
         // keep query as-is for now (can contain important ids); just normalize
         clean.set_fragment(None);
@@ -330,7 +388,15 @@ pub fn normalize_result_url(url: &str) -> String {
 pub async fn tool_url(client: &reqwest::Client, target: &str) -> ToolResponse {
     let target = target.trim();
     if target.is_empty() {
-        return ToolResponse { ok: false, tool: "url".into(), query: target.into(), context: String::new(), items: vec![], sources: vec![], error: Some("Empty URL".into()) };
+        return ToolResponse {
+            ok: false,
+            tool: "url".into(),
+            query: target.into(),
+            context: String::new(),
+            items: vec![],
+            sources: vec![],
+            error: Some("Empty URL".into()),
+        };
     }
     let normalized = if target.starts_with("http://") || target.starts_with("https://") {
         target.to_string()
@@ -341,7 +407,11 @@ pub async fn tool_url(client: &reqwest::Client, target: &str) -> ToolResponse {
         Ok((title, text)) => {
             let source = EvidenceSource {
                 id: "S1".into(),
-                title: if title.is_empty() { normalized.clone() } else { title.clone() },
+                title: if title.is_empty() {
+                    normalized.clone()
+                } else {
+                    title.clone()
+                },
                 url: normalized.clone(),
                 domain: domain_of(&normalized),
                 snippet: "Content read directly from the URL".into(),
@@ -349,13 +419,25 @@ pub async fn tool_url(client: &reqwest::Client, target: &str) -> ToolResponse {
                 kind: "url".into(),
             };
             let header = format!("URL READ: {}", normalized);
-            let context = build_context(&header, &[source.clone()], "Use only the content extracted from this page.");
+            let context = build_context(
+                &header,
+                std::slice::from_ref(&source),
+                "Use only the content extracted from this page.",
+            );
             ToolResponse {
                 ok: true,
                 tool: "url".into(),
                 query: normalized.clone(),
                 context,
-                items: vec![WebResult { title: if title.is_empty() { normalized.clone() } else { title }, url: normalized, snippet: "Extracted and cleaned content".into() }],
+                items: vec![WebResult {
+                    title: if title.is_empty() {
+                        normalized.clone()
+                    } else {
+                        title
+                    },
+                    url: normalized,
+                    snippet: "Extracted and cleaned content".into(),
+                }],
                 sources: vec![source],
                 error: None,
             }
@@ -375,7 +457,10 @@ pub async fn tool_url(client: &reqwest::Client, target: &str) -> ToolResponse {
 pub async fn fetch_and_clean(client: &reqwest::Client, url: &str) -> Result<(String, String)> {
     let resp = client
         .get(url)
-        .header("Accept", "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8")
+        .header(
+            "Accept",
+            "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
+        )
         .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
         .timeout(std::time::Duration::from_secs(20))
         .send()
@@ -390,7 +475,10 @@ pub async fn fetch_and_clean(client: &reqwest::Client, url: &str) -> Result<(Str
         .unwrap_or("")
         .to_lowercase();
     let body = resp.text().await.context("Could not read URL body")?;
-    if content_type.contains("text/plain") || content_type.contains("application/json") || content_type.contains("text/markdown") {
+    if content_type.contains("text/plain")
+        || content_type.contains("application/json")
+        || content_type.contains("text/markdown")
+    {
         let title = url.to_string();
         return Ok((title, trim_to_chars(&body, MAX_CONTEXT_CHARS)));
     }
@@ -402,7 +490,9 @@ pub async fn fetch_and_clean(client: &reqwest::Client, url: &str) -> Result<(Str
 }
 
 fn html_to_markdown_text(html: &str) -> String {
-    if let Ok(text) = html2text::config::plain().string_from_read(std::io::Cursor::new(html.as_bytes()), 100) {
+    if let Ok(text) =
+        html2text::config::plain().string_from_read(std::io::Cursor::new(html.as_bytes()), 100)
+    {
         let t = text.trim();
         if !t.is_empty() {
             return t.to_string();
@@ -436,14 +526,43 @@ fn collect_text(element: scraper::ElementRef<'_>, out: &mut String) {
             }
         } else if let Some(el) = scraper::ElementRef::wrap(node) {
             let name = el.value().name();
-            if matches!(name, "script" | "style" | "noscript" | "nav" | "footer" | "header" | "aside" | "svg" | "form") {
+            if matches!(
+                name,
+                "script"
+                    | "style"
+                    | "noscript"
+                    | "nav"
+                    | "footer"
+                    | "header"
+                    | "aside"
+                    | "svg"
+                    | "form"
+            ) {
                 continue;
             }
-            let block = matches!(name, "p" | "div" | "li" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "tr" | "section" | "article" | "pre" | "br" | "blockquote");
+            let block = matches!(
+                name,
+                "p" | "div"
+                    | "li"
+                    | "h1"
+                    | "h2"
+                    | "h3"
+                    | "h4"
+                    | "h5"
+                    | "h6"
+                    | "tr"
+                    | "section"
+                    | "article"
+                    | "pre"
+                    | "br"
+                    | "blockquote"
+            );
             if block && !out.ends_with('\n') && !out.is_empty() {
                 out.push('\n');
             }
-            if name == "li" { out.push_str("- "); }
+            if name == "li" {
+                out.push_str("- ");
+            }
             collect_text(el, out);
             if block && !out.ends_with('\n') {
                 out.push('\n');
@@ -454,7 +573,9 @@ fn collect_text(element: scraper::ElementRef<'_>, out: &mut String) {
 
 fn strip_noisy_tags(html: &str) -> String {
     let mut out = html.to_string();
-    for tag in ["script", "style", "noscript", "nav", "footer", "header", "aside", "svg", "form", "iframe"] {
+    for tag in [
+        "script", "style", "noscript", "nav", "footer", "header", "aside", "svg", "form", "iframe",
+    ] {
         out = remove_tag_block(&out, tag);
     }
     out
@@ -492,7 +613,11 @@ fn extract_title(html: &str) -> Option<String> {
     let sel = Selector::parse("title").ok()?;
     let el = doc.select(&sel).next()?;
     let t = clean_text(&el.text().collect::<Vec<_>>().join(" "));
-    if t.is_empty() { None } else { Some(t) }
+    if t.is_empty() {
+        None
+    } else {
+        Some(t)
+    }
 }
 
 fn clean_text(s: &str) -> String {
@@ -527,7 +652,15 @@ pub struct ArbolHit {
 pub async fn tool_arbol(library_path: &str, query: &str) -> ToolResponse {
     let q = query.trim();
     if q.is_empty() {
-        return ToolResponse { ok: false, tool: "arbol".into(), query: q.into(), context: String::new(), items: vec![], sources: vec![], error: Some("Empty query".into()) };
+        return ToolResponse {
+            ok: false,
+            tool: "arbol".into(),
+            query: q.into(),
+            context: String::new(),
+            items: vec![],
+            sources: vec![],
+            error: Some("Empty query".into()),
+        };
     }
     let base = expand_tilde(library_path);
     if !base.exists() {
@@ -563,7 +696,11 @@ pub async fn tool_arbol(library_path: &str, query: &str) -> ToolResponse {
                 });
             }
             let header = format!("LOCAL LIBRARY SEARCH ({}) for: {}", base.display(), q);
-            let extra = if hits.is_empty() { "No relevant files found.".into() } else { format!("Found {} relevant snippet(s).", hits.len()) };
+            let extra = if hits.is_empty() {
+                "No relevant files found.".into()
+            } else {
+                format!("Found {} relevant snippet(s).", hits.len())
+            };
             let context = build_context(&header, &sources, &extra);
             ToolResponse {
                 ok: true,
@@ -587,35 +724,57 @@ pub async fn tool_arbol(library_path: &str, query: &str) -> ToolResponse {
     }
 }
 
-async fn search_arbol(base: &PathBuf, query: &str) -> Result<Vec<ArbolHit>> {
-    let base = base.clone();
+async fn search_arbol(base: &Path, query: &str) -> Result<Vec<ArbolHit>> {
+    let base = base.to_path_buf();
     let query = query.to_string();
     tokio::task::spawn_blocking(move || search_arbol_blocking(&base, &query)).await?
 }
 
-fn search_arbol_blocking(base: &PathBuf, query: &str) -> Result<Vec<ArbolHit>> {
+fn search_arbol_blocking(base: &Path, query: &str) -> Result<Vec<ArbolHit>> {
     let q_tokens: Vec<String> = tokenize_query(query);
     if q_tokens.is_empty() {
         return Ok(vec![]);
     }
 
     let mut candidates: Vec<(i32, PathBuf)> = Vec::new();
-    for entry in WalkDir::new(base).follow_links(false).into_iter().filter_map(|e| e.ok()) {
+    for entry in WalkDir::new(base)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(|e| e.ok())
+    {
         if !entry.file_type().is_file() {
             continue;
         }
         let path = entry.path().to_path_buf();
-        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_lowercase();
         if ext != "md" && ext != "txt" {
             continue;
         }
-        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
-        let rel = path.strip_prefix(base).unwrap_or(&path).to_string_lossy().to_lowercase();
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let rel = path
+            .strip_prefix(base)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .to_lowercase();
         let mut score = 0i32;
-        if name == "index.md" { score += 100; }
+        if name == "index.md" {
+            score += 100;
+        }
         for t in &q_tokens {
-            if name.contains(t) { score += 20; }
-            if rel.contains(t) { score += 10; }
+            if name.contains(t) {
+                score += 20;
+            }
+            if rel.contains(t) {
+                score += 10;
+            }
         }
         let metadata = entry.metadata().ok();
         let len = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
@@ -624,9 +783,13 @@ fn search_arbol_blocking(base: &PathBuf, query: &str) -> Result<Vec<ArbolHit>> {
                 let lower = content.to_lowercase();
                 let mut content_hits = 0i32;
                 for t in &q_tokens {
-                    if lower.contains(t) { content_hits += 5; }
+                    if lower.contains(t) {
+                        content_hits += 5;
+                    }
                 }
-                if name == "index.md" && content_hits > 0 { score += 50; }
+                if name == "index.md" && content_hits > 0 {
+                    score += 50;
+                }
                 score += content_hits.min(50);
                 if score > 0 {
                     candidates.push((score, path));
@@ -642,9 +805,18 @@ fn search_arbol_blocking(base: &PathBuf, query: &str) -> Result<Vec<ArbolHit>> {
 
     let mut hits = Vec::new();
     for (score, path) in candidates {
-        let rel = path.strip_prefix(base).unwrap_or(&path).to_string_lossy().to_string();
-        let snippet = extract_relevant_snippet(&path, &q_tokens).unwrap_or_else(|_| "(Could not read the file)".to_string());
-        hits.push(ArbolHit { path: rel, score, snippet });
+        let rel = path
+            .strip_prefix(base)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .to_string();
+        let snippet = extract_relevant_snippet(&path, &q_tokens)
+            .unwrap_or_else(|_| "(Could not read the file)".to_string());
+        hits.push(ArbolHit {
+            path: rel,
+            score,
+            snippet,
+        });
     }
     Ok(hits)
 }
@@ -661,7 +833,9 @@ fn extract_relevant_snippet(path: &PathBuf, tokens: &[String]) -> Result<String>
         let lower = line.to_lowercase();
         let mut s = 0i32;
         for t in tokens {
-            if lower.contains(t) { s += 1; }
+            if lower.contains(t) {
+                s += 1;
+            }
         }
         if s > best_score {
             best_score = s;
@@ -672,16 +846,28 @@ fn extract_relevant_snippet(path: &PathBuf, tokens: &[String]) -> Result<String>
     let end = (best_idx + 24).min(lines.len());
     let mut snippet = lines[start..end].join("\n");
     if snippet.trim().is_empty() {
-        snippet = lines.iter().take(40).cloned().collect::<Vec<_>>().join("\n");
+        snippet = lines
+            .iter()
+            .take(40)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n");
     }
     Ok(trim_to_chars(&compact_text(&snippet), 2200))
 }
 
-
 pub async fn tool_wikipedia(client: &reqwest::Client, query: &str) -> ToolResponse {
     let q = query.trim();
     if q.is_empty() {
-        return ToolResponse { ok: false, tool: "wikipedia".into(), query: q.into(), context: String::new(), items: vec![], sources: vec![], error: Some("Empty query".into()) };
+        return ToolResponse {
+            ok: false,
+            tool: "wikipedia".into(),
+            query: q.into(),
+            context: String::new(),
+            items: vec![],
+            sources: vec![],
+            error: Some("Empty query".into()),
+        };
     }
     // Try Spanish then English
     let mut results = search_wikipedia(client, q, "es").await.unwrap_or_default();
@@ -697,39 +883,105 @@ pub async fn tool_wikipedia(client: &reqwest::Client, query: &str) -> ToolRespon
     for (i, (title, url, extract)) in results.iter().take(3).enumerate() {
         let id = format!("S{}", i + 1);
         let ex = pick_relevant_extract(extract, q, 1800);
-        sources.push(EvidenceSource { id, title: title.clone(), url: url.clone(), domain: domain_of(url), snippet: ex.chars().take(220).collect(), extract: ex, kind: "wikipedia".into() });
-        items.push(WebResult { title: title.clone(), url: url.clone(), snippet: extract.chars().take(220).collect() });
+        sources.push(EvidenceSource {
+            id,
+            title: title.clone(),
+            url: url.clone(),
+            domain: domain_of(url),
+            snippet: ex.chars().take(220).collect(),
+            extract: ex,
+            kind: "wikipedia".into(),
+        });
+        items.push(WebResult {
+            title: title.clone(),
+            url: url.clone(),
+            snippet: extract.chars().take(220).collect(),
+        });
     }
     let header = format!("WIKIPEDIA RESEARCH for: {}", q);
-    let context = build_context(&header, &sources, &format!("Consulted {} Wikipedia article(s).", sources.len()));
-    ToolResponse { ok: true, tool: "wikipedia".into(), query: q.into(), context, items, sources, error: None }
+    let context = build_context(
+        &header,
+        &sources,
+        &format!("Consulted {} Wikipedia article(s).", sources.len()),
+    );
+    ToolResponse {
+        ok: true,
+        tool: "wikipedia".into(),
+        query: q.into(),
+        context,
+        items,
+        sources,
+        error: None,
+    }
 }
 
-async fn search_wikipedia(client: &reqwest::Client, query: &str, lang: &str) -> Result<Vec<(String, String, String)>> {
+async fn search_wikipedia(
+    client: &reqwest::Client,
+    query: &str,
+    lang: &str,
+) -> Result<Vec<(String, String, String)>> {
     let search_url = format!("https://{}.wikipedia.org/w/api.php?action=query&list=search&srsearch={}&utf8=1&format=json&srlimit=3", lang, urlencoding::encode(query));
-    let resp = client.get(&search_url).header("User-Agent", "IChatty/0.1").send().await.context("Could not query Wikipedia")?;
+    let resp = client
+        .get(&search_url)
+        .header("User-Agent", "IChatty/0.1")
+        .send()
+        .await
+        .context("Could not query Wikipedia")?;
     let v: serde_json::Value = resp.json().await.context("Invalid Wikipedia JSON")?;
     let mut out = Vec::new();
-    if let Some(arr) = v.get("query").and_then(|q| q.get("search")).and_then(|s| s.as_array()) {
+    if let Some(arr) = v
+        .get("query")
+        .and_then(|q| q.get("search"))
+        .and_then(|s| s.as_array())
+    {
         for it in arr.iter().take(3) {
-            let title = it.get("title").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            if title.is_empty() { continue; }
-            let page_url = format!("https://{}.wikipedia.org/wiki/{}", lang, urlencoding::encode(&title.replace(' ', "_")));
+            let title = it
+                .get("title")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            if title.is_empty() {
+                continue;
+            }
+            let page_url = format!(
+                "https://{}.wikipedia.org/wiki/{}",
+                lang,
+                urlencoding::encode(&title.replace(' ', "_"))
+            );
             // fetch extract
             let extract_url = format!("https://{}.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&redirects=1&format=json&titles={}", lang, urlencoding::encode(&title));
             let mut extract = String::new();
-            if let Ok(r) = client.get(&extract_url).header("User-Agent", "IChatty/0.1").send().await {
+            if let Ok(r) = client
+                .get(&extract_url)
+                .header("User-Agent", "IChatty/0.1")
+                .send()
+                .await
+            {
                 if let Ok(ev) = r.json::<serde_json::Value>().await {
-                    if let Some(pages) = ev.get("query").and_then(|q| q.get("pages")).and_then(|p| p.as_object()) {
+                    if let Some(pages) = ev
+                        .get("query")
+                        .and_then(|q| q.get("pages"))
+                        .and_then(|p| p.as_object())
+                    {
                         for (_k, page) in pages.iter() {
-                            extract = page.get("extract").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                            if !extract.is_empty() { break; }
+                            extract = page
+                                .get("extract")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            if !extract.is_empty() {
+                                break;
+                            }
                         }
                     }
                 }
             }
             if extract.trim().is_empty() {
-                extract = it.get("snippet").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                extract = it
+                    .get("snippet")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 // strip html tags crudely
                 extract = strip_html_tags_simple(&extract);
             }
@@ -756,36 +1008,97 @@ fn strip_html_tags_simple(s: &str) -> String {
 pub async fn tool_arxiv(client: &reqwest::Client, query: &str) -> ToolResponse {
     let q = query.trim();
     if q.is_empty() {
-        return ToolResponse { ok: false, tool: "arxiv".into(), query: q.into(), context: String::new(), items: vec![], sources: vec![], error: Some("Empty query".into()) };
+        return ToolResponse {
+            ok: false,
+            tool: "arxiv".into(),
+            query: q.into(),
+            context: String::new(),
+            items: vec![],
+            sources: vec![],
+            error: Some("Empty query".into()),
+        };
     }
-    let url = format!("https://export.arxiv.org/api/query?search_query=all:{}&start=0&max_results=4", urlencoding::encode(q));
-    let resp = match client.get(&url).header("User-Agent", "IChatty/0.1").send().await {
+    let url = format!(
+        "https://export.arxiv.org/api/query?search_query=all:{}&start=0&max_results=4",
+        urlencoding::encode(q)
+    );
+    let resp = match client
+        .get(&url)
+        .header("User-Agent", "IChatty/0.1")
+        .send()
+        .await
+    {
         Ok(r) => r,
-        Err(e) => return ToolResponse { ok:false, tool:"arxiv".into(), query:q.into(), context:String::new(), items:vec![], sources:vec![], error: Some(format!("Could not query arXiv: {e}")) },
+        Err(e) => {
+            return ToolResponse {
+                ok: false,
+                tool: "arxiv".into(),
+                query: q.into(),
+                context: String::new(),
+                items: vec![],
+                sources: vec![],
+                error: Some(format!("Could not query arXiv: {e}")),
+            }
+        }
     };
     let body = resp.text().await.unwrap_or_default();
     let entries = parse_arxiv_entries(&body);
     if entries.is_empty() {
-        return ToolResponse { ok:false, tool:"arxiv".into(), query:q.into(), context: String::new(), items:vec![], sources:vec![], error: Some("No results found on arXiv".into()) };
+        return ToolResponse {
+            ok: false,
+            tool: "arxiv".into(),
+            query: q.into(),
+            context: String::new(),
+            items: vec![],
+            sources: vec![],
+            error: Some("No results found on arXiv".into()),
+        };
     }
     let mut sources = Vec::new();
     let mut items = Vec::new();
     for (i, (title, link, summary)) in entries.iter().take(4).enumerate() {
-        let id = format!("S{}", i+1);
+        let id = format!("S{}", i + 1);
         let extract = pick_relevant_extract(summary, q, 1400);
-        sources.push(EvidenceSource { id, title: title.clone(), url: link.clone(), domain: "arxiv.org".into(), snippet: summary.chars().take(220).collect(), extract, kind: "arxiv".into() });
-        items.push(WebResult { title: title.clone(), url: link.clone(), snippet: summary.chars().take(220).collect() });
+        sources.push(EvidenceSource {
+            id,
+            title: title.clone(),
+            url: link.clone(),
+            domain: "arxiv.org".into(),
+            snippet: summary.chars().take(220).collect(),
+            extract,
+            kind: "arxiv".into(),
+        });
+        items.push(WebResult {
+            title: title.clone(),
+            url: link.clone(),
+            snippet: summary.chars().take(220).collect(),
+        });
     }
     let header = format!("ARXIV RESEARCH for: {}", q);
-    let context = build_context(&header, &sources, &format!("Found {} paper(s) on arXiv.", sources.len()));
-    ToolResponse { ok:true, tool:"arxiv".into(), query:q.into(), context, items, sources, error: None }
+    let context = build_context(
+        &header,
+        &sources,
+        &format!("Found {} paper(s) on arXiv.", sources.len()),
+    );
+    ToolResponse {
+        ok: true,
+        tool: "arxiv".into(),
+        query: q.into(),
+        context,
+        items,
+        sources,
+        error: None,
+    }
 }
 
 fn parse_arxiv_entries(xml: &str) -> Vec<(String, String, String)> {
     let mut out = Vec::new();
     let mut rest = xml;
     while let Some(start) = rest.find("<entry>") {
-        let end = match rest[start..].find("</entry>") { Some(e) => start + e + 8, None => break };
+        let end = match rest[start..].find("</entry>") {
+            Some(e) => start + e + 8,
+            None => break,
+        };
         let entry = &rest[start..end];
         let title = extract_xml_tag(entry, "title").replace('\n', " ");
         let title = clean_text(&title);
@@ -809,7 +1122,7 @@ fn extract_xml_tag(s: &str, tag: &str) -> String {
     if let Some(a) = s.find(&open) {
         let b = a + open.len();
         if let Some(c) = s[b..].find(&close) {
-            return s[b..b+c].trim().to_string();
+            return s[b..b + c].trim().to_string();
         }
     }
     // handle tags with attributes
@@ -818,7 +1131,7 @@ fn extract_xml_tag(s: &str, tag: &str) -> String {
         if let Some(gt) = s[a..].find('>') {
             let b = a + gt + 1;
             if let Some(c) = s[b..].find(&close) {
-                return s[b..b+c].trim().to_string();
+                return s[b..b + c].trim().to_string();
             }
         }
     }
@@ -832,29 +1145,33 @@ fn extract_xml_attr(s: &str, tag: &str, attr: &str) -> String {
     while let Some(a) = s[pos..].find(&needle) {
         let i = pos + a;
         if let Some(gt) = s[i..].find('>') {
-            let chunk = &s[i..i+gt];
+            let chunk = &s[i..i + gt];
             let key = format!("{}=\"", attr);
             if let Some(k) = chunk.find(&key) {
                 let start = k + key.len();
                 if let Some(endq) = chunk[start..].find('"') {
-                    let val = &chunk[start..start+endq];
+                    let val = &chunk[start..start + endq];
                     // prefer alternate/html links
                     if tag == "link" {
-                        if chunk.contains("rel=\"alternate\"") || !val.contains("api/") { return val.to_string(); }
+                        if chunk.contains("rel=\"alternate\"") || !val.contains("api/") {
+                            return val.to_string();
+                        }
                     } else {
                         return val.to_string();
                     }
                 }
             }
             pos = i + gt + 1;
-        } else { break; }
+        } else {
+            break;
+        }
     }
     // fallback: first href
     let needle = format!("{}=\"", attr);
     if let Some(k) = s.find(&needle) {
         let start = k + needle.len();
         if let Some(endq) = s[start..].find('"') {
-            return s[start..start+endq].to_string();
+            return s[start..start + endq].to_string();
         }
     }
     String::new()
@@ -865,18 +1182,40 @@ pub async fn tool_docs(client: &reqwest::Client, query: &str) -> ToolResponse {
     let mut res = tool_web(client, &q).await;
     res.tool = "docs".into();
     if res.ok {
-        res.context = res.context.replace("WEB RESEARCH (DuckDuckGo + source reading)", "DOCS RESEARCH (search + source reading)");
-        for s in &mut res.sources { s.kind = "docs".into(); }
+        res.context = res.context.replace(
+            "WEB RESEARCH (DuckDuckGo + source reading)",
+            "DOCS RESEARCH (search + source reading)",
+        );
+        for s in &mut res.sources {
+            s.kind = "docs".into();
+        }
     }
     res
 }
 
-pub async fn tool_multi(client: &reqwest::Client, library_path: &str, query: &str, sources: &[String]) -> ToolResponse {
+pub async fn tool_multi(
+    client: &reqwest::Client,
+    library_path: &str,
+    query: &str,
+    sources: &[String],
+) -> ToolResponse {
     let q = query.trim();
     if q.is_empty() {
-        return ToolResponse { ok:false, tool:"multi".into(), query:q.into(), context:String::new(), items:vec![], sources:vec![], error: Some("Empty query".into()) };
+        return ToolResponse {
+            ok: false,
+            tool: "multi".into(),
+            query: q.into(),
+            context: String::new(),
+            items: vec![],
+            sources: vec![],
+            error: Some("Empty query".into()),
+        };
     }
-    let srcs = if sources.is_empty() { vec!["web".to_string(), "wikipedia".to_string()] } else { sources.to_vec() };
+    let srcs = if sources.is_empty() {
+        vec!["web".to_string(), "wikipedia".to_string()]
+    } else {
+        sources.to_vec()
+    };
     let results = futures::future::join_all(srcs.iter().map(|src| async move {
         let result = match src.as_str() {
             "web" => Some(tool_web(client, q).await),
@@ -888,7 +1227,8 @@ pub async fn tool_multi(client: &reqwest::Client, library_path: &str, query: &st
             _ => None,
         };
         (src, result)
-    })).await;
+    }))
+    .await;
 
     let mut all_sources: Vec<EvidenceSource> = Vec::new();
     let mut all_items: Vec<WebResult> = Vec::new();
@@ -901,25 +1241,55 @@ pub async fn tool_multi(client: &reqwest::Client, library_path: &str, query: &st
                 let next_id = format!("S{}", all_sources.len() + 1);
                 s.id = next_id;
                 all_sources.push(s);
-                if all_sources.len() >= 8 { break; }
+                if all_sources.len() >= 8 {
+                    break;
+                }
             }
-            for it in r.items.into_iter().take(2) { all_items.push(it); }
+            for it in r.items.into_iter().take(2) {
+                all_items.push(it);
+            }
         } else {
-            notes.push(format!("{}: error ({})", src, r.error.unwrap_or_else(|| "unknown".into())));
+            notes.push(format!(
+                "{}: error ({})",
+                src,
+                r.error.unwrap_or_else(|| "unknown".into())
+            ));
         }
-        if all_sources.len() >= 8 { break; }
+        if all_sources.len() >= 8 {
+            break;
+        }
     }
 
     let header = format!("MULTI-SOURCE RESEARCH for: {}", q);
-    let extra = if notes.is_empty() { "No sources were queried.".into() } else { notes.join(" | ") };
+    let extra = if notes.is_empty() {
+        "No sources were queried.".into()
+    } else {
+        notes.join(" | ")
+    };
     let context = build_context(&header, &all_sources, &extra);
-    ToolResponse { ok: !all_sources.is_empty(), tool: "multi".into(), query: q.into(), context, items: all_items, sources: all_sources, error: None }
+    ToolResponse {
+        ok: !all_sources.is_empty(),
+        tool: "multi".into(),
+        query: q.into(),
+        context,
+        items: all_items,
+        sources: all_sources,
+        error: None,
+    }
 }
 
 pub async fn tool_github(client: &reqwest::Client, query: &str) -> ToolResponse {
     let q = query.trim();
     if q.is_empty() {
-        return ToolResponse { ok: false, tool: "github".into(), query: q.into(), context: String::new(), items: vec![], sources: vec![], error: Some("Empty query".into()) };
+        return ToolResponse {
+            ok: false,
+            tool: "github".into(),
+            query: q.into(),
+            context: String::new(),
+            items: vec![],
+            sources: vec![],
+            error: Some("Empty query".into()),
+        };
     }
 
     match search_github_repos(client, q).await {
@@ -938,7 +1308,14 @@ pub async fn tool_github(client: &reqwest::Client, query: &str) -> ToolResponse 
                 if extract.is_empty() {
                     extract = repo.description.clone().unwrap_or_default();
                 }
-                let snippet = format!("⭐ {} · {} · {}", repo.stars, repo.language.clone().unwrap_or_else(|| "n/a".into()), repo.description.clone().unwrap_or_else(|| "no description".into()));
+                let snippet = format!(
+                    "⭐ {} · {} · {}",
+                    repo.stars,
+                    repo.language.clone().unwrap_or_else(|| "n/a".into()),
+                    repo.description
+                        .clone()
+                        .unwrap_or_else(|| "no description".into())
+                );
                 let url = repo.html_url.clone();
                 sources.push(EvidenceSource {
                     id,
@@ -949,15 +1326,39 @@ pub async fn tool_github(client: &reqwest::Client, query: &str) -> ToolResponse 
                     extract,
                     kind: "github".into(),
                 });
-                items.push(WebResult { title: repo.full_name.clone(), url, snippet });
+                items.push(WebResult {
+                    title: repo.full_name.clone(),
+                    url,
+                    snippet,
+                });
             }
 
             let header = format!("GITHUB RESEARCH (repos + README) for: {}", q);
-            let extra = if sources.is_empty() { "No relevant repositories found.".into() } else { format!("Reviewed {} repository(ies).", sources.len()) };
+            let extra = if sources.is_empty() {
+                "No relevant repositories found.".into()
+            } else {
+                format!("Reviewed {} repository(ies).", sources.len())
+            };
             let context = build_context(&header, &sources, &extra);
-            ToolResponse { ok: true, tool: "github".into(), query: q.into(), context, items, sources, error: None }
+            ToolResponse {
+                ok: true,
+                tool: "github".into(),
+                query: q.into(),
+                context,
+                items,
+                sources,
+                error: None,
+            }
         }
-        Err(e) => ToolResponse { ok: false, tool: "github".into(), query: q.into(), context: String::new(), items: vec![], sources: vec![], error: Some(format!("GitHub search error: {e}")) },
+        Err(e) => ToolResponse {
+            ok: false,
+            tool: "github".into(),
+            query: q.into(),
+            context: String::new(),
+            items: vec![],
+            sources: vec![],
+            error: Some(format!("GitHub search error: {e}")),
+        },
     }
 }
 
@@ -971,11 +1372,16 @@ pub struct GithubRepo {
 }
 
 impl GithubRepo {
-    fn stars_star(&self) -> String { format!("{}★", self.stars) }
+    fn stars_star(&self) -> String {
+        format!("{}★", self.stars)
+    }
 }
 
 pub async fn search_github_repos(client: &reqwest::Client, query: &str) -> Result<Vec<GithubRepo>> {
-    let url = format!("https://api.github.com/search/repositories?q={}&sort=stars&order=desc&per_page=5", urlencoding::encode(query));
+    let url = format!(
+        "https://api.github.com/search/repositories?q={}&sort=stars&order=desc&per_page=5",
+        urlencoding::encode(query)
+    );
     let resp = client
         .get(&url)
         .header("Accept", "application/vnd.github+json")
@@ -988,15 +1394,22 @@ pub async fn search_github_repos(client: &reqwest::Client, query: &str) -> Resul
         let web = search_duckduckgo(client, &format!("site:github.com {}", query), 5).await?;
         let mut out = Vec::new();
         for item in web {
-            if !item.url.contains("github.com/") { continue; }
-            let full_name = item.url.trim_start_matches("https://").trim_start_matches("http://")
+            if !item.url.contains("github.com/") {
+                continue;
+            }
+            let full_name = item
+                .url
+                .trim_start_matches("https://")
+                .trim_start_matches("http://")
                 .trim_start_matches("github.com/")
                 .trim_end_matches('/')
                 .split('/')
                 .take(2)
                 .collect::<Vec<_>>()
                 .join("/");
-            if full_name.split('/').count() != 2 { continue; }
+            if full_name.split('/').count() != 2 {
+                continue;
+            }
             out.push(GithubRepo {
                 full_name,
                 html_url: item.url,
@@ -1004,7 +1417,9 @@ pub async fn search_github_repos(client: &reqwest::Client, query: &str) -> Resul
                 stars: 0,
                 language: None,
             });
-            if out.len() >= 4 { break; }
+            if out.len() >= 4 {
+                break;
+            }
         }
         if out.is_empty() {
             return Err(anyhow!("GitHub API error HTTP {}", resp.status()));
@@ -1015,15 +1430,34 @@ pub async fn search_github_repos(client: &reqwest::Client, query: &str) -> Resul
     let mut repos = Vec::new();
     if let Some(items) = v.get("items").and_then(|x| x.as_array()) {
         for it in items {
-            let full_name = it.get("full_name").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            let html_url = it.get("html_url").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            if full_name.is_empty() || html_url.is_empty() { continue; }
+            let full_name = it
+                .get("full_name")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            let html_url = it
+                .get("html_url")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            if full_name.is_empty() || html_url.is_empty() {
+                continue;
+            }
             repos.push(GithubRepo {
                 full_name,
                 html_url,
-                description: it.get("description").and_then(|x| x.as_str()).map(|s| s.to_string()),
-                stars: it.get("stargazers_count").and_then(|x| x.as_u64()).unwrap_or(0),
-                language: it.get("language").and_then(|x| x.as_str()).map(|s| s.to_string()),
+                description: it
+                    .get("description")
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string()),
+                stars: it
+                    .get("stargazers_count")
+                    .and_then(|x| x.as_u64())
+                    .unwrap_or(0),
+                language: it
+                    .get("language")
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string()),
             });
         }
     }
@@ -1032,13 +1466,29 @@ pub async fn search_github_repos(client: &reqwest::Client, query: &str) -> Resul
 
 pub async fn fetch_github_readme(client: &reqwest::Client, full_name: &str) -> Result<String> {
     let candidates = [
-        format!("https://raw.githubusercontent.com/{}/HEAD/README.md", full_name),
-        format!("https://raw.githubusercontent.com/{}/HEAD/README.MD", full_name),
-        format!("https://raw.githubusercontent.com/{}/HEAD/readme.md", full_name),
-        format!("https://raw.githubusercontent.com/{}/HEAD/README.txt", full_name),
+        format!(
+            "https://raw.githubusercontent.com/{}/HEAD/README.md",
+            full_name
+        ),
+        format!(
+            "https://raw.githubusercontent.com/{}/HEAD/README.MD",
+            full_name
+        ),
+        format!(
+            "https://raw.githubusercontent.com/{}/HEAD/readme.md",
+            full_name
+        ),
+        format!(
+            "https://raw.githubusercontent.com/{}/HEAD/README.txt",
+            full_name
+        ),
     ];
     for url in candidates {
-        let resp = client.get(&url).header("User-Agent", "IChatty").send().await;
+        let resp = client
+            .get(&url)
+            .header("User-Agent", "IChatty")
+            .send()
+            .await;
         if let Ok(r) = resp {
             if r.status().is_success() {
                 let text = r.text().await.unwrap_or_default();
@@ -1060,7 +1510,9 @@ fn workspace_relative_path(path: &str, allow_empty: bool) -> Result<PathBuf> {
     }
     if path.as_os_str().is_empty()
         || path.is_absolute()
-        || path.components().any(|part| !matches!(part, Component::Normal(_)))
+        || path
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
     {
         return Err(anyhow!("Use a relative path inside the workspace"));
     }
@@ -1081,7 +1533,9 @@ fn resolve_workspace_path(root: &Path, relative: &Path, allow_root: bool) -> Res
         return Ok(root);
     }
     let candidate = root.join(relative);
-    let resolved = candidate.canonicalize().context("Workspace path does not exist")?;
+    let resolved = candidate
+        .canonicalize()
+        .context("Workspace path does not exist")?;
     if !resolved.starts_with(&root) {
         return Err(anyhow!("Workspace paths cannot escape the workspace"));
     }
@@ -1096,7 +1550,12 @@ pub fn workspace_list(root: &Path, path: &str) -> Result<Vec<String>> {
     }
     let root = canonical_workspace(root)?;
     let mut entries = Vec::new();
-    for entry in WalkDir::new(directory).follow_links(false).max_depth(3).into_iter().filter_map(Result::ok) {
+    for entry in WalkDir::new(directory)
+        .follow_links(false)
+        .max_depth(3)
+        .into_iter()
+        .filter_map(Result::ok)
+    {
         if entry.path() == root {
             continue;
         }
@@ -1135,10 +1594,14 @@ pub fn workspace_write(root: &Path, path: &str, content: &str) -> Result<()> {
     let relative = workspace_relative_path(path, false)?;
     let root = canonical_workspace(root)?;
     let destination = root.join(relative);
-    let relative_parent = Path::new(path).parent().ok_or_else(|| anyhow!("Invalid workspace path"))?;
+    let relative_parent = Path::new(path)
+        .parent()
+        .ok_or_else(|| anyhow!("Invalid workspace path"))?;
     let mut parent = root.clone();
     for component in relative_parent.components() {
-        let Component::Normal(name) = component else { continue };
+        let Component::Normal(name) = component else {
+            continue;
+        };
         parent.push(name);
         match fs::symlink_metadata(&parent) {
             Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
@@ -1155,7 +1618,9 @@ pub fn workspace_write(root: &Path, path: &str, content: &str) -> Result<()> {
     }
     match fs::symlink_metadata(&destination) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
-            return Err(anyhow!("Workspace path must be a regular file, not a symbolic link"));
+            return Err(anyhow!(
+                "Workspace path must be a regular file, not a symbolic link"
+            ));
         }
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -1265,8 +1730,13 @@ mod tests {
 
         workspace_write(&root, "src/main.rs", "fn main() {}\n").unwrap();
 
-        assert_eq!(workspace_read(&root, "src/main.rs").unwrap(), "fn main() {}\n");
-        assert!(workspace_list(&root, "").unwrap().contains(&"src/main.rs".to_string()));
+        assert_eq!(
+            workspace_read(&root, "src/main.rs").unwrap(),
+            "fn main() {}\n"
+        );
+        assert!(workspace_list(&root, "")
+            .unwrap()
+            .contains(&"src/main.rs".to_string()));
         assert!(workspace_write(&root, "../outside.txt", "no").is_err());
         assert!(workspace_read(&root, "../outside.txt").is_err());
 

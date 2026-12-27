@@ -259,6 +259,7 @@ impl Storage {
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub fn active_conversation_mut(&mut self) -> &mut Conversation {
         if let Some(id) = self.active_conversation_id.clone() {
             if let Some(pos) = self.conversations.iter().position(|c| c.id == id) {
@@ -271,11 +272,13 @@ impl Storage {
         &mut self.conversations[0]
     }
 
+    #[allow(dead_code)]
     pub fn active_conversation(&self) -> Option<&Conversation> {
         let id = self.active_conversation_id.as_ref()?;
         self.conversations.iter().find(|c| &c.id == id)
     }
 
+    #[allow(dead_code)]
     pub fn ensure_active(&mut self) -> &Conversation {
         let _ = self.active_conversation_mut();
         // return immutable ref
@@ -359,8 +362,10 @@ mod tests {
 
     #[test]
     fn legacy_loopback_default_is_migrated_without_overwriting_custom_urls() {
-        let mut config = AppConfig::default();
-        config.api_url = format!("{LEGACY_DEFAULT_API_URL}/");
+        let mut config = AppConfig {
+            api_url: format!("{LEGACY_DEFAULT_API_URL}/"),
+            ..Default::default()
+        };
         assert!(migrate_default_api_url(&mut config));
         assert_eq!(config.api_url, DEFAULT_API_URL);
 
