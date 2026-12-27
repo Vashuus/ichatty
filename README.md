@@ -29,7 +29,7 @@
 ```text
 +---------------------------+        HTTP/SSE         +---------------------------+
 |  Browser UI (static/)     | <---------------------> |  Rust Server (Axum)       |
-|  index.html / app.js / css|  /api/*  +  / (assets)  |  app.rs / api.rs / ...    |
+|  index.html + ESM (Atomic)|  /api/*  +  / (assets)  |  app.rs / api.rs / ...    |
 +-------------+-------------+                         +----+-----------------+----+
               |                                            |                 |
               | prompt / tool action                       |                 |
@@ -68,6 +68,16 @@ By default, IChatty binds to `127.0.0.1:3847` (or selects a random free port if 
 cargo build --release
 ./target/release/ichatty
 ```
+
+### Tauri / AppImage (Linux)
+La app también puede empaquetarse como desktop app con Tauri (webview) manteniendo el backend Axum local.
+
+```bash
+# Binario Tauri (requiere deps de sistema de Tauri/webkit2gtk)
+cargo tauri build --bundles appimage --manifest-path src-tauri/Cargo.toml
+```
+
+El AppImage se genera en `target/release/bundle/appimage/`. En CI, GitHub Actions construye y publica el AppImage (`.github/workflows/build-appimage.yml`) en tags `v*` o manualmente (`workflow_dispatch`).
 
 ### Environment Variables
 IChatty does **not** automatically load `.env` files (see `.env.example` for reference); export variables in your shell before running:

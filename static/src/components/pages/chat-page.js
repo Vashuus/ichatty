@@ -1,57 +1,16 @@
-(() => {
-  const $ = (id) => document.getElementById(id);
+import { state, SLASH_COMMANDS } from '../../app/store.js';
+import { $, esc, uid, nowSec, isChatNearBottom } from '../../app/dom.js';
+import { api } from '../../app/api.js';
+import { avatarURL, validateAvatar, avatarContent } from '../atoms/avatar.js';
+import { renderMarkdown, registerCopyCode } from '../atoms/markdown.js';
+import { toolLabel, classifyTask, localizeActivity, toolActivity } from '../molecules/activity.js';
 
-  const state = {
-    config: null,
-    conversations: [],
-    activeId: null,
-    messages: [],
-    think: false,
-    generating: false,
-    abortController: null,
-    currentStreamChatId: null,
-    sendQueue: [],
-    queueProcessing: false,
-    submissionActive: false,
-    sessionTokens: { prompt: 0, completion: 0, total: 0, cached: null },
-    tokensByChat: {},
-    healthTimer: null,
-    searchMode: 'auto',
-    lastModel: '-',
-    editingProfileName: undefined,
-    showReasoning: true,
-    showActivity: true,
-    slashItems: [],
-    slashIndex: 0,
-    workspaceAvailable: false,
-    workspaceOpen: false,
-    workspaceFiles: [],
-    selectedWorkspaceFile: null,
-    followOutput: true,
-    outputPendingScroll: false,
-    desktopNotifications: false,
-  };
+export function createChatPage() {
+  registerCopyCode();
 
-  // ---------- Utilities ----------
-  function esc(s) {
-    return String(s ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
+  // state and dom imported from app layer
 
-  function uid() {
-    return Math.random().toString(36).slice(2) + Date.now().toString(36);
-  }
-
-  function nowSec() { return Math.floor(Date.now() / 1000); }
-
-  function isChatNearBottom() {
-    const chat = $('chat');
-    return chat.scrollHeight - chat.scrollTop - chat.clientHeight < 96;
-  }
+  // ---------- Utilities (atoms) ----------
 
   function updateJumpToLatest() {
     $('jumpToLatest').classList.toggle('hidden', !state.outputPendingScroll);
@@ -173,18 +132,7 @@
     }
   }
 
-  const SLASH_COMMANDS = [
-    { command: '/web', label: 'Search the web', description: 'Current and general information' },
-    { command: '/gh', label: 'Search GitHub', description: 'Repositories and implementation examples' },
-    { command: '/wiki', label: 'Search Wikipedia', description: 'Background and overview' },
-    { command: '/arxiv', label: 'Search arXiv', description: 'Scientific papers and research' },
-    { command: '/docs', label: 'Search documentation', description: 'Frameworks, APIs, and languages' },
-    { command: '/url', label: 'Read a page', description: 'Extract evidence from a URL' },
-    { command: '/arbol', label: 'Search local library', description: 'Find local .md and .txt notes' },
-    { command: '/multi', label: 'Multi-source research', description: 'Compare evidence across sources' },
-    { command: '/create', label: 'Create project workspace', description: 'Prepare a private folder for this chat' },
-    { command: '/cmd', label: 'Plan a command', description: 'Command execution always asks for confirmation' },
-  ];
+  // SLASH_COMMANDS imported from app/store.js
 
   function updateVisibilityButtons() {
     for (const [id, active] of [['toggleThinking', state.showReasoning], ['toggleActivity', state.showActivity]]) {
@@ -249,99 +197,7 @@
     renderMessages();
   }
 
-  // Friendly English names for backend tool identifiers
-  const TOOL_LABELS = {
-    web: 'Web search', web_search: 'Web search',
-    gh: 'GitHub', github: 'GitHub', github_search: 'GitHub search',
-    wiki: 'Wikipedia', wikipedia: 'Wikipedia',
-    arxiv: 'arXiv', arxiv_search: 'arXiv search',
-    docs: 'Docs', docs_search: 'Docs search',
-    url: 'Web page', read_url: 'Web page',
-    arbol: 'Local library', search_arbol: 'Local library',
-    multi: 'Multi-source', multi_search: 'Multi-source',
-    cmd: 'Command', propose_cmd: 'Command',
-  };
-
-  function toolLabel(name) {
-    const key = String(name || '').toLowerCase();
-    return TOOL_LABELS[key] || String(name || 'Tool');
-  }
-
-  function classifyTask(text) {
-    const value = String(text || '');
-    if (/^\/create\b/i.test(value)) return { kind: 'workspace', status: 'Preparando el workspace de este chat…' };
-    if (/\b(code|coding|program|programa|programar|programación|implement|debug|function|class|código|implementar|depurar|función|archivo|crear|construir|aplicación|app|script|software)\b/i.test(value)) {
-      return { kind: 'coding', status: 'Planificando los cambios de código…' };
-    }
-    if (/\b(search|research|investigate|sources|buscar|busca|investigar|investiga|investigación|fuentes|consulta|información|búsqueda)\b/i.test(value)) {
-      return { kind: 'research', status: 'Preparando la investigación…' };
-    }
-    return { kind: 'general', status: 'Analizando tu solicitud…' };
-  }
-
-  function localizeActivity(message, taskKind = 'general') {
-    const value = String(message || '').trim();
-    const rules = [
-      [/^Thinking\s*\/\s*queued for the local AI/i, () => 'Esperando turno para usar la IA local…'],
-      [/^Generating response/i, () => 'Preparando la respuesta…'],
-      [/^Thinking\.{3}$/i, () => taskKind === 'coding' ? 'Planificando la solución de código…' : 'Analizando tu solicitud…'],
-      [/^Analyzing tool results/i, () => 'Revisando los resultados de las herramientas…'],
-      [/^Searching DuckDuckGo:\s*(.*)$/i, (_, query) => `Buscando en la web: ${query}`],
-      [/^Searching GitHub:\s*(.*)$/i, (_, query) => `Buscando proyectos en GitHub: ${query}`],
-      [/^Searching Wikipedia:\s*(.*)$/i, (_, query) => `Consultando Wikipedia: ${query}`],
-      [/^Searching arXiv:\s*(.*)$/i, (_, query) => `Buscando artículos en arXiv: ${query}`],
-      [/^Searching documentation:\s*(.*)$/i, (_, query) => `Buscando documentación: ${query}`],
-      [/^Searching local library:\s*(.*)$/i, (_, query) => `Buscando en la biblioteca local: ${query}`],
-      [/^Searching (\d+) sources in parallel:\s*(.*)$/i, (_, count, query) => `Investigando en ${count} fuentes: ${query}`],
-      [/^No results, retrying with:\s*(.*)$/i, (_, query) => `Refinando la búsqueda: ${query}`],
-      [/^Reading source\s+(S\d+):\s*(.*)$/i, (_, id, title) => `Leyendo fuente ${id}: ${title}`],
-      [/^Reading README:\s*(.*)$/i, (_, repo) => `Leyendo el README de ${repo}…`],
-      [/^Reading page:\s*(.*)$/i, (_, url) => `Leyendo la página: ${url}`],
-    ];
-    for (const [pattern, format] of rules) {
-      const match = value.match(pattern);
-      if (match) return format(...match);
-    }
-    return value;
-  }
-
-  function toolActivity(name, status, query = '') {
-    const key = String(name || '').toLowerCase();
-    const labels = {
-      web_search: 'Buscando en la web',
-      github_search: 'Buscando en GitHub',
-      wikipedia_search: 'Consultando Wikipedia',
-      arxiv_search: 'Buscando artículos en arXiv',
-      docs_search: 'Buscando documentación',
-      read_url: 'Leyendo una página',
-      search_arbol: 'Buscando en la biblioteca local',
-      multi_search: 'Investigando en varias fuentes',
-      workspace_list: 'Revisando los archivos del proyecto',
-      workspace_read: 'Leyendo un archivo del proyecto',
-      workspace_write: 'Creando o editando archivos del proyecto',
-      propose_cmd: 'Preparando un comando para confirmar',
-    };
-    const label = labels[key] || `Ejecutando ${toolLabel(key)}`;
-    if (status === 'done') {
-      const completed = {
-        web_search: 'Resultados web listos; analizándolos…',
-        github_search: 'Resultados de GitHub listos; comparándolos…',
-        wikipedia_search: 'Información de Wikipedia lista; revisándola…',
-        arxiv_search: 'Artículos reunidos; revisando los resultados…',
-        docs_search: 'Documentación reunida; revisando los resultados…',
-        read_url: 'Página leída; analizando su contenido…',
-        search_arbol: 'Resultados locales listos; revisándolos…',
-        multi_search: 'Fuentes reunidas; comparando resultados…',
-        workspace_list: 'Archivos del proyecto revisados.',
-        workspace_read: 'Archivo leído; preparando cambios…',
-        workspace_write: 'Archivos del proyecto actualizados.',
-        propose_cmd: 'Comando listo para que lo revises.',
-      };
-      return completed[key] || 'Herramienta terminada; revisando resultados…';
-    }
-    const detail = String(query || '').trim().slice(0, 120);
-    return detail ? `${label}: ${detail}` : `${label}…`;
-  }
+  // activity/labels imported from molecules/activity.js
 
   // ---------- Assistants / avatars ----------
   function activeProfile() {
@@ -350,26 +206,7 @@
     return profiles.find(p => p.name === name) || profiles[0] || null;
   }
 
-  function avatarURL(value) {
-    const v = String(value || '').trim();
-    if (v.startsWith('data:image/') || /^https?:\/\//i.test(v)) return v;
-    return '';
-  }
-
-  function validateAvatar(value) {
-    const v = String(value || '').trim();
-    if (!v) return '';
-    if (v.startsWith('data:image/')) return v.length <= 200000 ? v : null;
-    if (/^https?:\/\//i.test(v)) return v.length <= 2048 ? v : null;
-    return [...v].length <= 16 ? v : null;
-  }
-
-  function avatarContent(avatar, label) {
-    const url = avatarURL(avatar);
-    if (url) return `<img src="${esc(url)}" alt="${esc(label || 'Assistant')}" />`;
-    const glyph = String(avatar || '').trim();
-    return esc(glyph || '◆');
-  }
+  // avatar helpers imported from atoms/avatar.js
 
   function renderProfileList() {
     const list = $('profileList');
@@ -531,105 +368,9 @@
     }
   }
 
-  // ---------- Minimal Markdown renderer (offline) ----------
-  function renderMarkdown(text) {
-    const codeBlocks = [];
-    let s = String(text ?? '').replace(/\r\n/g, '\n');
+  // markdown imported from atoms/markdown.js
 
-    // Extract fenced code blocks first
-    s = s.replace(/```([a-zA-Z0-9_\-+]*)\n([\s\S]*?)```/g, (_, lang, code) => {
-      const idx = codeBlocks.length;
-      codeBlocks.push({ lang: (lang || '').trim(), code: code.replace(/\n$/, '') });
-      return `\n@@CODEBLOCK_${idx}@@\n`;
-    });
-
-    // Escape HTML
-    s = esc(s);
-
-    // Inline code
-    s = s.replace(/`([^`\n]+)`/g, (_, c) => `<code>${c}</code>`);
-
-    // Headings
-    s = s.replace(/^#### (.*)$/gm, '<h4>$1</h4>');
-    s = s.replace(/^### (.*)$/gm, '<h3>$1</h3>');
-    s = s.replace(/^## (.*)$/gm, '<h2>$1</h2>');
-    s = s.replace(/^# (.*)$/gm, '<h1>$1</h1>');
-
-    // Blockquotes
-    s = s.replace(/(^&gt; ?.*(?:\n&gt; ?.*)*)/gm, (block) => {
-      const inner = block.split('\n').map(l => l.replace(/^&gt; ?/, '')).join('<br>');
-      return `<blockquote>${inner}</blockquote>`;
-    });
-
-    // Links [text](url)
-    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-
-    // Bold / italic
-    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-    s = s.replace(/(^|[^\*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
-
-    // Lists
-    s = s.replace(/((?:^(?:- |\* |\d+\. ).*(?:\n|$))+)/gm, (block) => {
-      const lines = block.trim().split('\n');
-      const isOrdered = /^\d+\. /.test(lines[0]);
-      const items = lines.map(l => l.replace(/^(?:- |\* |\d+\. )/, '').trim()).filter(Boolean);
-      const tag = isOrdered ? 'ol' : 'ul';
-      return `<${tag}>${items.map(it => `<li>${it}</li>`).join('')}</${tag}>`;
-    });
-
-    // Paragraphs / line breaks
-    const parts = s.split(/\n{2,}/).map(p => p.trim()).filter(Boolean);
-    s = parts.map(p => {
-      if (/^@@CODEBLOCK_\d+@@$/.test(p)) return p;
-      if (/^<(h\d|ul|ol|blockquote|pre|div)/.test(p)) return p;
-      return `<p>${p.replace(/\n/g, '<br>')}</p>`;
-    }).join('\n');
-
-    // Restore code blocks
-    s = s.replace(/@@CODEBLOCK_(\d+)@@/g, (_, i) => {
-      const b = codeBlocks[Number(i)];
-      const lang = b.lang ? esc(b.lang) : 'text';
-      const code = esc(b.code);
-      return `<div class="code-block" data-code="${encodeURIComponent(b.code)}">` +
-        `<div class="code-head"><span class="code-lang">${lang}</span>` +
-        `<button class="copy-btn" onclick="window.copyCode(this)">Copy code</button></div>` +
-        `<pre><code>${code}</code></pre></div>`;
-    });
-
-    return s;
-  }
-
-  window.copyCode = async (btn) => {
-    try {
-      const wrap = btn.closest('.code-block');
-      const code = decodeURIComponent(wrap.getAttribute('data-code') || '');
-      await navigator.clipboard.writeText(code);
-      const old = btn.textContent;
-      btn.textContent = 'Copied';
-      btn.classList.add('copied');
-      setTimeout(() => { btn.textContent = old; btn.classList.remove('copied'); }, 1200);
-    } catch (e) {
-      btn.textContent = 'Error';
-      setTimeout(() => { btn.textContent = 'Copy code'; }, 1200);
-    }
-  };
-
-  // ---------- API ----------
-  async function api(path, opts = {}) {
-    const res = await fetch(path, {
-      headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
-      ...opts,
-    });
-    const ct = res.headers.get('content-type') || '';
-    if (ct.includes('application/json')) {
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || JSON.stringify(data));
-      return data;
-    }
-    const text = await res.text();
-    if (!res.ok) throw new Error(text || res.statusText);
-    return text;
-  }
+  // api imported from app/api.js
 
   // ---------- Config / Health ----------
   async function loadConfig() {
@@ -1040,7 +781,8 @@
     return base || 'chat';
   }
 
-  function buildExportData(includeSources = true) {
+  function buildExportData(options = {}) {
+    const opts = { includeSources: true, includeReasoning: false, includeMeta: true, ...options };
     const conversation = activeConversation();
     const messages = state.messages
       .filter(message => message.role === 'user' || message.role === 'assistant')
@@ -1050,7 +792,10 @@
           role: message.role,
           content,
         };
-        if (includeSources && message.toolInfo && Array.isArray(message.toolInfo.sources)) {
+        if (opts.includeReasoning && message.reasoning) {
+          exported.reasoning = message.reasoning;
+        }
+        if (opts.includeSources && message.toolInfo && Array.isArray(message.toolInfo.sources)) {
           exported.sources = message.toolInfo.sources.map(source => ({
             id: source.id || '',
             title: source.title || '',
@@ -1062,23 +807,33 @@
         return exported;
       });
 
-    return {
+    const data = {
       title: conversation?.title || deriveTitle(state.messages),
-      created_at: conversation?.created_at ? new Date(conversation.created_at * 1000).toISOString() : null,
-      updated_at: conversation?.updated_at ? new Date(conversation.updated_at * 1000).toISOString() : null,
-      exported_at: new Date().toISOString(),
       messages,
     };
+    if (opts.includeMeta) {
+      data.created_at = conversation?.created_at ? new Date(conversation.created_at * 1000).toISOString() : null;
+      data.updated_at = conversation?.updated_at ? new Date(conversation.updated_at * 1000).toISOString() : null;
+      data.exported_at = new Date().toISOString();
+    }
+    return data;
   }
 
-  function conversationToMarkdown(data) {
+  function conversationToMarkdown(data, options = {}) {
+    const opts = { includeMeta: true, ...options };
     const lines = [`# ${data.title}`, ''];
-    if (data.created_at) lines.push(`Created: ${data.created_at}`);
-    if (data.updated_at) lines.push(`Updated: ${data.updated_at}`);
-    lines.push(`Exported: ${data.exported_at}`, '');
+    if (opts.includeMeta) {
+      if (data.created_at) lines.push(`Created: ${data.created_at}`);
+      if (data.updated_at) lines.push(`Updated: ${data.updated_at}`);
+      if (data.exported_at) lines.push(`Exported: ${data.exported_at}`);
+      lines.push('');
+    }
     for (const message of data.messages) {
       const role = message.role === 'user' ? 'User' : 'Assistant';
       lines.push(`## ${role}`, '', message.content || '_No content_', '');
+      if (message.reasoning) {
+        lines.push('### Reasoning', '', message.reasoning, '');
+      }
       if (message.sources?.length) {
         lines.push('### Sources', '');
         for (const source of message.sources) {
@@ -1092,7 +847,14 @@
     return lines.join('\n');
   }
 
-  function downloadExport(format) {
+  function downloadExport(options = {}) {
+    const opts = {
+      format: 'markdown',
+      includeSources: true,
+      includeReasoning: false,
+      includeMeta: true,
+      ...options,
+    };
     if (state.generating || state.queueProcessing || state.submissionActive || state.sendQueue.length) {
       setStatus('Finish the current and queued messages before exporting');
       return;
@@ -1102,22 +864,23 @@
       return;
     }
 
-    const data = buildExportData(true);
+    const data = buildExportData(opts);
     const name = safeExportName(data.title);
-    const content = format === 'json'
+    const content = opts.format === 'json'
       ? JSON.stringify(data, null, 2)
-      : conversationToMarkdown(data);
-    const mime = format === 'json' ? 'application/json;charset=utf-8' : 'text/markdown;charset=utf-8';
+      : conversationToMarkdown(data, opts);
+    const ext = opts.format === 'json' ? 'json' : 'md';
+    const mime = opts.format === 'json' ? 'application/json;charset=utf-8' : 'text/markdown;charset=utf-8';
     const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${name}.${format === 'json' ? 'json' : 'md'}`;
+    link.download = `${name}.${ext}`;
     document.body.appendChild(link);
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setStatus(`Exported ${name}.${format === 'json' ? 'json' : 'md'}`);
+    setStatus(`Exported ${name}.${ext}`);
   }
 
   function deriveTitle(messages) {
@@ -2043,8 +1806,20 @@
     $('toggleThinking').addEventListener('click', () => toggleUiPreference('showReasoning'));
     $('toggleActivity').addEventListener('click', () => toggleUiPreference('showActivity'));
     $('toggleNotifications').addEventListener('click', toggleDesktopNotifications);
-    $('exportMarkdownBtn').addEventListener('click', () => downloadExport('markdown'));
-    $('exportJsonBtn').addEventListener('click', () => downloadExport('json'));
+    const openExport = () => { $('exportModal').classList.remove('hidden'); };
+    const closeExport = () => { $('exportModal').classList.add('hidden'); };
+    $('openExportBtn').addEventListener('click', openExport);
+    $('closeExportBtn').addEventListener('click', closeExport);
+    $('exportBackdrop').addEventListener('click', closeExport);
+    $('confirmExportBtn').addEventListener('click', () => {
+      downloadExport({
+        format: $('exportFormat').value,
+        includeSources: $('exportSources').checked,
+        includeReasoning: $('exportReasoning').checked,
+        includeMeta: $('exportMeta').checked,
+      });
+      closeExport();
+    });
     $('chat').addEventListener('scroll', handleChatScroll, { passive: true });
     $('jumpToLatest').addEventListener('click', followLatestOutput);
 
@@ -2062,13 +1837,26 @@
     $('refreshWorkspaceBtn').addEventListener('click', refreshWorkspace);
 
     // Config modal open/close
-    const openConfig = () => { $('configModal').classList.remove('hidden'); };
+    const setConfigMode = (mode) => {
+      const isProfile = mode === 'profile';
+      $('configGeneralSection').classList.toggle('hidden', isProfile);
+      $('configProfileSection').classList.toggle('hidden', false);
+      $('configProfileSection').style.marginTop = isProfile ? '0' : '12px';
+      const title = $('configModal').querySelector('.modal-title');
+      const sub = $('configModal').querySelector('.modal-sub');
+      if (title) title.textContent = isProfile ? 'Assistant profile' : 'Configuration';
+      if (sub) sub.textContent = isProfile ? 'Edit the active assistant.' : 'Settings for the assistant';
+    };
+    const openConfig = (mode = 'config') => {
+      setConfigMode(mode);
+      $('configModal').classList.remove('hidden');
+    };
     const closeConfig = () => { $('configModal').classList.add('hidden'); };
-    $('openConfigBtn').addEventListener('click', openConfig);
+    $('openConfigBtn').addEventListener('click', () => openConfig('config'));
     $('activeProfileBtn').addEventListener('click', () => {
-      openConfig();
-      const list = $('profileList');
-      if (list) list.scrollIntoView({ block: 'nearest' });
+      openConfig('profile');
+      const nameInput = $('profileName');
+      if (nameInput) nameInput.focus();
     });
     $('closeConfigBtn').addEventListener('click', closeConfig);
     $('configBackdrop').addEventListener('click', closeConfig);
@@ -2261,8 +2049,7 @@
     state.healthTimer = setInterval(refreshHealth, 5000);
   }
 
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
-  else init();
+  return { init };
 
   async function runInvestigationUI(cmd, arg, msgObj, signal = null) {
     const kindMap = { gh: 'github', wiki: 'wikipedia' };
@@ -2341,4 +2128,5 @@
     return { event: eventName, data };
   }
 
-})();
+
+}

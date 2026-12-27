@@ -12,15 +12,17 @@ pub struct AppState {
     pub logs: Arc<Mutex<Vec<serde_json::Value>>>,
 }
 
-pub async fn run() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
+pub fn init_tracing() {
+    let _ = tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,tower_http=warn".into()),
         )
-        .init();
+        .try_init();
+}
 
+pub fn build_state() -> anyhow::Result<AppState> {
     let storage = storage::Storage::load().unwrap_or_default();
-    let state = AppState {
+    Ok(AppState {
         client: reqwest::Client::builder()
             .user_agent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36")
             .timeout(std::time::Duration::from_secs(120))
@@ -28,14 +30,18 @@ pub async fn run() -> anyhow::Result<()> {
         model_lock: Arc::new(Mutex::new(())),
         storage: Arc::new(Mutex::new(storage)),
         logs: Arc::new(Mutex::new(Vec::new())),
-    };
+    })
+}
 
-    let app = Router::new()
+pub fn build_router(state: AppState) -> Router {
+    Router::new()
         .merge(api::router())
         .route("/", get(frontend::index))
         .fallback(frontend::static_handler)
-        .with_state(state);
+        .with_state(state)
+}
 
+pub async fn bind_listener() -> anyhow::Result<(tokio::net::TcpListener, String)> {
     let port = std::env::var("LOCAL_AI_PORT")
         .or_else(|_| std::env::var("PS4_AI_PORT"))
         .ok()
@@ -48,6 +54,30 @@ pub async fn run() -> anyhow::Result<()> {
     };
     let actual_addr = listener.local_addr()?;
     let url = format!("http://{}", actual_addr);
+    Ok((listener, url))
+}
+
+/// Inicia el servidor (sin abrir navegador). Útil para Tauri/webview.
+pub async fn start_server() -> anyhow::Result<String> {
+    init_tracing();
+    let state = build_state()?;
+    let app = build_router(state);
+    let (listener, url) = bind_listener().await?;
+    println!("IChatty listening on {}", url);
+    tokio::spawn(async move {
+        if let Err(e) = axum::serve(listener, app).await {
+            eprintln!("Server error: {e}");
+        }
+    });
+    Ok(url)
+}
+
+/// Modo CLI/binario: inicia servidor y abre ventana de navegador.
+pub async fn run() -> anyhow::Result<()> {
+    init_tracing();
+    let state = build_state()?;
+    let app = build_router(state);
+    let (listener, url) = bind_listener().await?;
     println!("IChatty listening on {}", url);
 
     let url_clone = url.clone();

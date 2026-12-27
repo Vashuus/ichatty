@@ -1,0 +1,33 @@
+/* Scrollbar */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #3a3d42; border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: #55595f; border: 2px solid transparent; background-clip: padding-box; }
+
+@media (max-width: 1100px) {
+  .input-url { width: min(28vw, 300px); }
+  .topbar { flex-wrap: wrap; align-items: flex-start; }
+  .topbar-right { margin-left: auto; }
+}
+@media (max-width: 700px) {
+  .model-pill { display: none; }
+}
+@media (max-width: 860px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .app.workspace-open, .app.sidebar-hidden.workspace-open { grid-template-columns: minmax(0, 1fr); }
+  .app.sidebar-hidden .sidebar { display: none; }
+  .app:not(.sidebar-hidden) .sidebar {
+    display: flex;
+    position: fixed;
+    z-index: 40;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 280px;
+    box-shadow: var(--shadow);
+  }
+  .app:not(.sidebar-hidden) .sidebar-close { display: inline-flex; }
+  .workspace-sidebar { position: fixed; z-index: 41; top: 0; right: 0; bottom: 0; width: min(340px, 92vw); box-shadow: var(--shadow); }
+  .input-url { width: min(50vw, 320px); }
+  .messages, .composer, .tool-row, .composer-hint { max-width: 100%; }
+}

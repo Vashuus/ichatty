@@ -4,7 +4,7 @@ This document describes how IChatty (executable name: `ichatty`; legacy data dir
 
 ## Overview
 
-- **Frontend**: static HTML/CSS/JS served by the Rust backend (`static/`). No build step.
+- **Frontend**: static HTML/CSS/JS (ES modules nativos, Atomic Design) served by the Rust backend (`static/`). No build step, no Node.
 - **Backend**: one local Axum server (`src/`) that:
   - composes separate API and frontend routers on the same origin,
   - serves the embedded UI,
@@ -73,10 +73,23 @@ Persistence and data model.
 - Helpers: `expand_tilde`, `trim_to_chars` (context limiting), `now_ts`.
 - Limits: `MAX_CONTEXT_CHARS` (12,000 chars) used when building prompts/tool context.
 
-### `static/`
-- `index.html` - layout (sidebar history, chat context bar, slash-command picker, collapsible reasoning/activity controls, Configuration modal, logs modal).
-- `app.js` - UI state, slash-command keyboard navigation, streaming SSE, collapsible investigation cards, logs modal, and command confirmation flow.
-- `style.css` - styling, streaming/research indicators, and reduced-motion support.
+### `src-tauri/` (Tauri v2, AppImage)
+- Envoltorio desktop (Tauri v2) que reutiliza el núcleo (`ichatty` lib).
+- Inicia el servidor Axum local (`ichatty::app::start_server()`) y navega el webview a la URL loopback.
+- Mantiene intactos los contratos `/api/*` y SSE (sin migración a IPC en esta etapa).
+- Bundling Linux objetivo: **AppImage** (`cargo tauri build --bundles appimage`).
+- CI: `.github/workflows/build-appimage.yml` construye/publica el AppImage en tags `v*` o manual.
+
+### `static/` (Atomic Design, CSR, sin bundler)
+- `index.html` - shell estático (markup base) que monta la app y carga el entrypoint ESM.
+- `src/main.js` - bootstrap CSR.
+- `src/app/` - capa de app (`store.js` estado, `api.js` cliente HTTP, `dom.js` utilidades).
+- `src/components/atoms/` - piezas base (`avatar.js`, `markdown.js`, `controls.css`).
+- `src/components/molecules/` - composición pequeña (`activity.js`, `markdown.css`, `reasoning.css`, `tool-cards.css`, `investigation.css`).
+- `src/components/organisms/` - bloques de UI (`sidebar.css`, `chat.css`, `composer.css`, `overlays.css`).
+- `src/components/templates/` - layout (`layout.css`).
+- `src/components/pages/` - página (`chat-page.js`, orquestación UI/estado/SSE).
+- `src/styles/` - tokens/base y `index.css` (importa CSS por capas en orden).
 
 ### Environment variables
 
@@ -184,6 +197,6 @@ Notes:
 - DuckDuckGo HTML scraping and some extractors can break or be rate-limited.
 - Local library search is simple token matching over `.md/.txt` (not a vector index).
 - The tool-calling probe assumes OpenAI-compatible tool-call semantics; unsupported servers fall back to streaming. 
-- The frontend is a single `static/app.js` file (no bundler, no ES modules yet). Extracting it into ES modules would be a good future refactor.
+- El frontend está modularizado en ESM (Atomic Design) sin bundler; la lógica de página (`chat-page.js`) aún concentra gran parte de la orquestación y puede seguir partiéndose en organismos más pequeños.
 
 The project is under active development; prefer small, well-tested changes and update the documentation alongside behavior changes.
