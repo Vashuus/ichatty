@@ -1,0 +1,13 @@
+[advisories]
+# zip 2.4.2 es dependencia de build de utoipa-swagger-ui 8.1.0 (no runtime).
+# El binario no extrae ZIPs no confiables; swagger-ui solo embebe assets en build.
+# Mitigar actualizando utoipa-swagger-ui cuando sea compatible con axum 0.7
+# o al migrar a axum 0.8.
+ignore = [
+  "RUSTSEC-2026-0367",
+  "RUSTSEC-2026-0368",
+  "RUSTSEC-2026-0369",
+  "RUSTSEC-2026-0429",
+  "RUSTSEC-2026-0545",
+  "RUSTSEC-2026-0548",
+]
