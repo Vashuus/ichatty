@@ -1864,6 +1864,11 @@ async fn maybe_run_slash_tool(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc,
+    };
+    use tokio::sync::Notify;
     use utoipa::OpenApi;
 
     #[test]
@@ -1936,5 +1941,417 @@ mod tests {
         assert!(build_chat_body(&[], false, false, None)
             .get("tools")
             .is_none());
+    }
+
+    struct MockState {
+        active: AtomicUsize,
+        max_active: AtomicUsize,
+        requests: tokio::sync::Mutex<Vec<String>>,
+        started: AtomicBool,
+        release: Notify,
+    }
+
+    struct MockActiveGuard(Arc<MockState>);
+
+    impl Drop for MockActiveGuard {
+        fn drop(&mut self) {
+            self.0.active.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    struct MockAi {
+        url: String,
+        state: Arc<MockState>,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl Drop for MockAi {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+
+    impl MockAi {
+        async fn start() -> Self {
+            let state = Arc::new(MockState {
+                active: AtomicUsize::new(0),
+                max_active: AtomicUsize::new(0),
+                requests: tokio::sync::Mutex::new(Vec::new()),
+                started: AtomicBool::new(false),
+                release: Notify::new(),
+            });
+            let app = Router::new()
+                .route("/v1/chat/completions", post(mock_chat))
+                .with_state(state.clone());
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let task = tokio::spawn(async move {
+                let _ = axum::serve(listener, app).await;
+            });
+            Self {
+                url: format!("http://{addr}/v1"),
+                state,
+                task,
+            }
+        }
+    }
+
+    async fn mock_chat(State(state): State<Arc<MockState>>, Json(body): Json<Value>) -> Response {
+        let active = state.active.fetch_add(1, Ordering::SeqCst) + 1;
+        state.max_active.fetch_max(active, Ordering::SeqCst);
+        let last_user = body
+            .get("messages")
+            .and_then(Value::as_array)
+            .and_then(|messages| {
+                messages
+                    .iter()
+                    .rev()
+                    .find(|message| message.get("role").and_then(Value::as_str) == Some("user"))
+            })
+            .and_then(|message| message.get("content"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        state.requests.lock().await.push(last_user.clone());
+
+        let state_stream = state.clone();
+        let stream = async_stream::stream! {
+            let _guard = MockActiveGuard(state_stream.clone());
+            if last_user.contains("FOREVER") {
+                state_stream.started.store(true, Ordering::SeqCst);
+                yield Ok::<Event, Infallible>(Event::default().data(json!({
+                    "choices": [{"delta": {"content": "partial"}}]
+                }).to_string()));
+                loop {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    yield Ok::<Event, Infallible>(Event::default().data(json!({
+                        "choices": [{"delta": {"content": "."}}]
+                    }).to_string()));
+                }
+            } else if last_user.contains("SLOW") {
+                state_stream.started.store(true, Ordering::SeqCst);
+                state_stream.release.notified().await;
+            }
+            let payload = json!({
+                "choices": [{"delta": {"content": format!("reply:{last_user}")}}]
+            })
+            .to_string();
+            yield Ok::<Event, Infallible>(Event::default().data(payload));
+            let finish = json!({
+                "choices": [{"delta": {}, "finish_reason": "stop"}]
+            })
+            .to_string();
+            yield Ok::<Event, Infallible>(Event::default().data(finish));
+            yield Ok::<Event, Infallible>(Event::default().data("[DONE]"));
+        };
+
+        Sse::new(stream).into_response()
+    }
+
+    fn conversation_with_messages(id: &str, contents: &[&str]) -> storage::Conversation {
+        let mut conversation = storage::Conversation::new();
+        conversation.id = id.to_string();
+        conversation.title = format!("Chat {id}");
+        conversation.messages = contents
+            .iter()
+            .enumerate()
+            .map(|(index, content)| storage::ChatMessage {
+                role: if index % 2 == 0 { "user" } else { "assistant" }.to_string(),
+                content: (*content).to_string(),
+                reasoning: None,
+                tool_context: None,
+            })
+            .collect();
+        conversation
+    }
+
+    fn test_app_state(
+        api_url: String,
+        conversations: Vec<storage::Conversation>,
+        active: &str,
+    ) -> AppState {
+        let config = storage::AppConfig {
+            api_url,
+            ..storage::AppConfig::default()
+        };
+        AppState {
+            client: reqwest::Client::builder()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .unwrap(),
+            model_lock: Arc::new(tokio::sync::Mutex::new(())),
+            storage: Arc::new(tokio::sync::Mutex::new(storage::Storage {
+                config,
+                conversations,
+                active_conversation_id: Some(active.to_string()),
+            })),
+            logs: Arc::new(tokio::sync::Mutex::new(Vec::new())),
+        }
+    }
+
+    fn test_chat_request(conversation_id: Option<&str>, content: &str) -> ChatRequest {
+        ChatRequest {
+            messages: vec![ClientMessage {
+                role: "user".to_string(),
+                content: content.to_string(),
+                reasoning: None,
+            }],
+            think: false,
+            auto_tools: false,
+            conversation_id: conversation_id.map(str::to_string),
+            search_mode: None,
+        }
+    }
+
+    async fn collect_body(response: Response) -> String {
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    async fn wait_for_started(mock: &MockAi) {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !mock.state.started.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("mock model request did not start");
+    }
+
+    #[tokio::test]
+    async fn chat_rejects_unknown_conversation_without_using_active_chat() {
+        let state = test_app_state(
+            "http://127.0.0.1:9/v1".to_string(),
+            vec![
+                conversation_with_messages("chat-a", &["A only"]),
+                conversation_with_messages("chat-b", &["B only"]),
+            ],
+            "chat-a",
+        );
+
+        let response = chat(
+            State(state.clone()),
+            Json(test_chat_request(Some("chat-missing"), "hello")),
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body: Value = serde_json::from_str(&collect_body(response).await).unwrap();
+        assert_eq!(body["ok"], false);
+        assert_eq!(body["error"], "Unknown conversation_id");
+        assert!(state.logs.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn chat_streams_stay_serialized_and_logged_per_conversation() {
+        let mock = MockAi::start().await;
+        let state = test_app_state(
+            mock.url.clone(),
+            vec![
+                conversation_with_messages("chat-a", &["A history"]),
+                conversation_with_messages("chat-b", &["B history"]),
+            ],
+            "chat-a",
+        );
+
+        let state_a = state.clone();
+        let a_task = tokio::spawn(async move {
+            let response = chat(
+                State(state_a),
+                Json(test_chat_request(Some("chat-a"), "SLOW A")),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::OK);
+            collect_body(response).await
+        });
+        wait_for_started(&mock).await;
+
+        let state_b = state.clone();
+        let b_task = tokio::spawn(async move {
+            let response = chat(
+                State(state_b),
+                Json(test_chat_request(Some("chat-b"), "FAST B")),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::OK);
+            collect_body(response).await
+        });
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !state.logs.lock().await.iter().any(|log| {
+                log["kind"] == "chat_request"
+                    && log["chat_id"] == "chat-b"
+                    && log["last_user"] == "FAST B"
+            }) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("second chat request was not logged");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(
+            mock.state.requests.lock().await.as_slice(),
+            &["SLOW A".to_string()],
+            "second chat must wait for the active model lock"
+        );
+
+        mock.state.release.notify_one();
+        let a_body = tokio::time::timeout(Duration::from_secs(2), a_task)
+            .await
+            .expect("first chat stream timed out")
+            .unwrap();
+        let b_body = tokio::time::timeout(Duration::from_secs(2), b_task)
+            .await
+            .expect("second chat stream timed out")
+            .unwrap();
+
+        assert!(a_body.contains("reply:SLOW A"), "{a_body}");
+        assert!(!a_body.contains("FAST B"), "{a_body}");
+        assert!(b_body.contains("reply:FAST B"), "{b_body}");
+        assert!(!b_body.contains("SLOW A"), "{b_body}");
+        assert_eq!(mock.state.max_active.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            mock.state.requests.lock().await.as_slice(),
+            &["SLOW A".to_string(), "FAST B".to_string()]
+        );
+
+        let logs = state.logs.lock().await.clone();
+        let chat_logs: Vec<(String, String)> = logs
+            .iter()
+            .filter(|log| log["kind"] == "chat_request")
+            .map(|log| {
+                (
+                    log["chat_id"].as_str().unwrap_or("").to_string(),
+                    log["last_user"].as_str().unwrap_or("").to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(chat_logs.len(), 2);
+        assert!(chat_logs.contains(&("chat-a".to_string(), "SLOW A".to_string())));
+        assert!(chat_logs.contains(&("chat-b".to_string(), "FAST B".to_string())));
+
+        let model_logs: Vec<&Value> = logs
+            .iter()
+            .filter(|log| log["kind"] == "model_request")
+            .collect();
+        assert_eq!(model_logs.len(), 2);
+        for log in model_logs {
+            let chat_id = log["chat_id"].as_str().unwrap();
+            let messages = log["messages"].to_string();
+            if chat_id == "chat-a" {
+                assert!(messages.contains("SLOW A"));
+                assert!(!messages.contains("FAST B"));
+            } else if chat_id == "chat-b" {
+                assert!(messages.contains("FAST B"));
+                assert!(!messages.contains("SLOW A"));
+            } else {
+                panic!("unexpected chat id in model log: {chat_id}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelling_one_chat_stream_releases_model_lock_for_another_chat() {
+        let mock = MockAi::start().await;
+        let state = test_app_state(
+            mock.url.clone(),
+            vec![
+                conversation_with_messages("chat-a", &["A history"]),
+                conversation_with_messages("chat-b", &["B history"]),
+            ],
+            "chat-a",
+        );
+
+        let state_a = state.clone();
+        let a_task = tokio::spawn(async move {
+            let response = chat(
+                State(state_a),
+                Json(test_chat_request(Some("chat-a"), "FOREVER A")),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::OK);
+            collect_body(response).await
+        });
+        wait_for_started(&mock).await;
+        a_task.abort();
+        let _ = a_task.await;
+
+        let response_b = tokio::time::timeout(
+            Duration::from_secs(2),
+            chat(
+                State(state.clone()),
+                Json(test_chat_request(Some("chat-b"), "FAST B")),
+            ),
+        )
+        .await
+        .expect("second chat should acquire the model lock after cancellation");
+        let body_b = tokio::time::timeout(Duration::from_secs(2), collect_body(response_b))
+            .await
+            .expect("second chat stream timed out");
+        assert!(body_b.contains("reply:FAST B"), "{body_b}");
+        assert!(!body_b.contains("FOREVER A"), "{body_b}");
+
+        let requests = mock.state.requests.lock().await.clone();
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|request| *request == "FOREVER A")
+                .count(),
+            1
+        );
+        assert_eq!(requests.last().map(String::as_str), Some("FAST B"));
+        let logs = state.logs.lock().await.clone();
+        assert!(logs
+            .iter()
+            .any(|log| log["kind"] == "model_request" && log["chat_id"] == "chat-b"));
+        assert!(!logs
+            .iter()
+            .any(|log| log["chat_id"] == "chat-b" && log.to_string().contains("FOREVER A")));
+    }
+
+    #[tokio::test]
+    async fn history_reads_are_scoped_to_requested_conversation() {
+        let state = test_app_state(
+            "http://127.0.0.1:9/v1".to_string(),
+            vec![
+                conversation_with_messages("chat-a", &["A question", "A answer"]),
+                conversation_with_messages("chat-b", &["B only"]),
+            ],
+            "chat-a",
+        );
+
+        let response = get_history(State(state.clone()), Path("chat-b".to_string()))
+            .await
+            .into_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_str(&collect_body(response).await).unwrap();
+        assert_eq!(body["conversation"]["id"], "chat-b");
+        assert_eq!(
+            body["conversation"]["messages"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(body["conversation"]["messages"][0]["content"], "B only");
+        assert!(!body.to_string().contains("A answer"));
+
+        let missing = get_history(State(state.clone()), Path("chat-missing".to_string()))
+            .await
+            .into_response();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+        let list = list_history(State(state)).await.into_response();
+        assert_eq!(list.status(), StatusCode::OK);
+        let list: Value = serde_json::from_str(&collect_body(list).await).unwrap();
+        let items = list["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        let count_for = |id: &str| {
+            items
+                .iter()
+                .find(|item| item["id"] == id)
+                .and_then(|item| item["message_count"].as_u64())
+        };
+        assert_eq!(count_for("chat-a"), Some(2));
+        assert_eq!(count_for("chat-b"), Some(1));
     }
 }

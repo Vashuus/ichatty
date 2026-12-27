@@ -381,4 +381,95 @@ mod tests {
         let conversation: Conversation = serde_json::from_value(legacy).unwrap();
         assert!(!conversation.title_custom);
     }
+
+    #[test]
+    fn deleting_active_chat_keeps_other_conversations_intact() {
+        let mut storage = Storage::default();
+        let first = storage.new_conversation();
+        let second = storage.new_conversation();
+        let first_index = storage
+            .conversations
+            .iter()
+            .position(|conversation| conversation.id == first.id)
+            .unwrap();
+        storage.conversations[first_index]
+            .messages
+            .push(ChatMessage {
+                role: "user".to_string(),
+                content: "Only in first".to_string(),
+                reasoning: None,
+                tool_context: None,
+            });
+        let second_index = storage
+            .conversations
+            .iter()
+            .position(|conversation| conversation.id == second.id)
+            .unwrap();
+        storage.conversations[second_index]
+            .messages
+            .push(ChatMessage {
+                role: "assistant".to_string(),
+                content: "Only in second".to_string(),
+                reasoning: None,
+                tool_context: None,
+            });
+        storage.active_conversation_id = Some(first.id.clone());
+
+        assert!(storage.delete_conversation(&first.id));
+        assert!(storage.get_conversation(&first.id).is_none());
+        let remaining = storage.get_conversation(&second.id).unwrap();
+        assert_eq!(remaining.messages.len(), 1);
+        assert_eq!(remaining.messages[0].content, "Only in second");
+        assert_eq!(
+            storage.active_conversation_id.as_deref(),
+            Some(second.id.as_str())
+        );
+        assert_eq!(
+            storage
+                .active_conversation()
+                .map(|conversation| conversation.id.as_str()),
+            Some(second.id.as_str())
+        );
+
+        assert!(!storage.delete_conversation("missing-chat"));
+        assert_eq!(
+            storage.active_conversation_id.as_deref(),
+            Some(second.id.as_str())
+        );
+    }
+
+    #[test]
+    fn upserting_a_chat_does_not_modify_other_conversations() {
+        let mut storage = Storage::default();
+        let first = storage.new_conversation();
+        let second = storage.new_conversation();
+        let second_before = storage.get_conversation(&second.id).unwrap();
+
+        let mut updated = first.clone();
+        updated.title = "Renamed first".to_string();
+        updated.title_custom = true;
+        updated.messages.push(ChatMessage {
+            role: "user".to_string(),
+            content: "Only in first".to_string(),
+            reasoning: None,
+            tool_context: None,
+        });
+        storage.upsert_conversation(updated);
+
+        let first_after = storage.get_conversation(&first.id).unwrap();
+        assert_eq!(first_after.title, "Renamed first");
+        assert!(first_after.title_custom);
+        assert_eq!(first_after.messages.len(), 1);
+        assert_eq!(first_after.messages[0].content, "Only in first");
+
+        let second_after = storage.get_conversation(&second.id).unwrap();
+        assert_eq!(second_after.title, second_before.title);
+        assert_eq!(second_after.messages.len(), second_before.messages.len());
+        assert_eq!(second_after.created_at, second_before.created_at);
+        assert_eq!(
+            storage.active_conversation_id.as_deref(),
+            Some(first.id.as_str())
+        );
+        assert_eq!(storage.conversations.len(), 3);
+    }
 }
