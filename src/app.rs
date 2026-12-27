@@ -57,7 +57,7 @@ pub async fn bind_listener() -> anyhow::Result<(tokio::net::TcpListener, String)
     Ok((listener, url))
 }
 
-/// Inicia el servidor (sin abrir navegador). Útil para Tauri/webview.
+/// Starts the server (without opening a browser). Useful for Tauri/webview.
 pub async fn start_server() -> anyhow::Result<String> {
     init_tracing();
     let state = build_state()?;
@@ -72,7 +72,7 @@ pub async fn start_server() -> anyhow::Result<String> {
     Ok(url)
 }
 
-/// Modo CLI/binario: inicia servidor y abre ventana de navegador.
+/// CLI/binary mode: starts the server and opens a browser window.
 pub async fn run() -> anyhow::Result<()> {
     init_tracing();
     let state = build_state()?;
