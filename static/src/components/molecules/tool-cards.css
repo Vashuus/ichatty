@@ -1,0 +1,22 @@
+/* Tool / cmd cards */
+.tool-card {
+  border: 1px solid #3a4350;
+  background: #1a2028;
+  border-radius: 12px;
+  padding: 12px;
+  margin: 8px 0;
+}
+.tool-card .tool-title { font-weight: 700; color: #d7e6fb; margin-bottom: 6px; font-size: 13px; }
+.tool-card .tool-meta { color: var(--text-muted); font-size: 12px; margin-bottom: 8px; }
+.tool-card pre {
+  margin: 8px 0 0;
+  padding: 10px;
+  background: #12161b;
+  border-radius: 8px;
+  overflow-x: auto;
+  border: 1px solid #2a313a;
+}
+.tool-actions { display: flex; gap: 8px; margin-top: 10px; }
+.btn-small { padding: 7px 10px; font-size: 12px; }
+.btn-danger { background: #4a2a2d; border-color: #7a3e44; color: #ffd9dc; }
+.btn-danger:hover { background: #5a3236; }

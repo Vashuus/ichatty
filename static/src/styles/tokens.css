@@ -1,0 +1,41 @@
+:root {
+  --bg: #131314;
+  --bg-elev: #1e1f20;
+  --bg-elev-2: #282a2d;
+  --bg-input: #1e1f20;
+  --border: #3c4043;
+  --border-soft: #2f3133;
+  --text: #e3e3e3;
+  --text-muted: #9aa0a6;
+  --accent: #8ab4f8;
+  --accent-2: #a8c7fa;
+  --green: #81c995;
+  --orange: #fdd663;
+  --red: #f28b82;
+  --shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.25);
+  --radius: 14px;
+  --transition: 160ms ease;
+  font-synthesis: none;
+}
+
+* { box-sizing: border-box; }
+.hidden { display: none !important; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji";
+  overflow: hidden;
+}
+
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+
+.app {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  height: 100vh;
+}
+.app.workspace-open { grid-template-columns: 280px minmax(0, 1fr) 320px; }
+.app.sidebar-hidden.workspace-open { grid-template-columns: minmax(0, 1fr) 320px; }

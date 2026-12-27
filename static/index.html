@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Local Assistant</title>
-  <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/src/styles/index.css" />
 </head>
 <body>
   <div class="app" id="app">
@@ -55,8 +55,7 @@
             <span class="avatar avatar-sm" id="activeProfileAvatar">◆</span>
             <span id="activeProfileName">Assistant</span>
           </button>
-          <button class="btn btn-ghost" id="exportMarkdownBtn" title="Export this chat as Markdown">Markdown</button>
-          <button class="btn btn-ghost" id="exportJsonBtn" title="Export this chat as JSON">JSON</button>
+          <button class="btn btn-ghost" id="openExportBtn" title="Export this chat">Export</button>
           <button class="btn btn-ghost" id="openConfigBtn">Config</button>
           <button class="btn btn-ghost" id="btnLogs" title="View API and prompt logs">Logs</button>
           <button class="btn btn-ghost" id="toggleNotifications" aria-pressed="false" title="Enable desktop notifications when replies finish">Notify</button>
@@ -140,28 +139,30 @@
         </div>
       </div>
       <div class="modal-body">
-        <label class="field-label">Local AI API URL</label>
-        <input id="apiUrl" class="input" type="text" placeholder="http://192.168.1.9:8080/v1" />
-        <label class="field-label" style="margin-top:8px;">Local library path</label>
-        <input id="libraryPath" class="input" type="text" placeholder="~/Documents/AI_Library" />
-        <label class="field-label" style="margin-top:8px;">Search mode</label>
-        <select id="searchMode" class="input select">
-          <option value="auto">Auto (tools)</option>
-          <option value="web">Web (DuckDuckGo)</option>
-          <option value="github">GitHub</option>
-          <option value="wikipedia">Wikipedia</option>
-          <option value="arxiv">arXiv</option>
-          <option value="docs">Docs</option>
-          <option value="arbol">Local library</option>
-          <option value="multi">Multi-source</option>
-        </select>
-        <label class="field-label" style="margin-top:8px;">Reasoning mode</label>
-        <select id="reasoningMode" class="input select">
-          <option value="auto">Auto (model decides)</option>
-          <option value="off">Off</option>
-          <option value="on">On (force)</option>
-        </select>
-        <div class="panel" style="margin-top:12px;">
+        <div id="configGeneralSection">
+          <label class="field-label">Local AI API URL</label>
+          <input id="apiUrl" class="input" type="text" placeholder="http://192.168.1.9:8080/v1" />
+          <label class="field-label" style="margin-top:8px;">Local library path</label>
+          <input id="libraryPath" class="input" type="text" placeholder="~/Documents/AI_Library" />
+          <label class="field-label" style="margin-top:8px;">Search mode</label>
+          <select id="searchMode" class="input select">
+            <option value="auto">Auto (tools)</option>
+            <option value="web">Web (DuckDuckGo)</option>
+            <option value="github">GitHub</option>
+            <option value="wikipedia">Wikipedia</option>
+            <option value="arxiv">arXiv</option>
+            <option value="docs">Docs</option>
+            <option value="arbol">Local library</option>
+            <option value="multi">Multi-source</option>
+          </select>
+          <label class="field-label" style="margin-top:8px;">Reasoning mode</label>
+          <select id="reasoningMode" class="input select">
+            <option value="auto">Auto (model decides)</option>
+            <option value="off">Off</option>
+            <option value="on">On (force)</option>
+          </select>
+        </div>
+        <div id="configProfileSection" class="panel" style="margin-top:12px;">
           <div class="panel-title">Assistants</div>
           <div class="hint" style="margin-bottom:8px;">Select an assistant to edit and activate it, or create a new one.</div>
           <div class="profile-list" id="profileList"></div>
@@ -194,6 +195,35 @@
     </div>
   </div>
 
+  <div class="modal hidden" id="exportModal">
+    <div class="modal-backdrop" id="exportBackdrop"></div>
+    <div class="modal-card modal-card-small">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">Export chat</div>
+          <div class="modal-sub">Choose format and what to include.</div>
+        </div>
+        <div class="row gap">
+          <button class="btn btn-ghost" id="closeExportBtn">Close</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <label class="field-label">Format</label>
+        <select id="exportFormat" class="input">
+          <option value="markdown" selected>Markdown (.md)</option>
+          <option value="json">JSON (.json)</option>
+        </select>
+        <label class="field-label" style="margin-top:12px;">Include</label>
+        <label class="check-row"><input type="checkbox" id="exportSources" checked /> <span>Sources</span></label>
+        <label class="check-row"><input type="checkbox" id="exportReasoning" /> <span>Reasoning</span></label>
+        <label class="check-row"><input type="checkbox" id="exportMeta" checked /> <span>Metadata (created/updated/exported)</span></label>
+        <div class="row gap" style="margin-top:14px;">
+          <button class="btn btn-primary btn-small" id="confirmExportBtn">Export</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="modal hidden" id="logsModal">
     <div class="modal-backdrop" id="logsBackdrop"></div>
     <div class="modal-card">
@@ -211,6 +241,6 @@
     </div>
   </div>
 
-  <script src="/app.js"></script>
+  <script type="module" src="/src/main.js"></script>
 </body>
 </html>

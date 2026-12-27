@@ -7,3 +7,6 @@ AGENTS.md
 .env.*
 !.env.example
 /tmp/
+
+/src-tauri/target/
+/src-tauri/gen/
